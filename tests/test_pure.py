@@ -2053,6 +2053,8 @@ def main() -> int:
                test_healthz_includes_layer_aggregate,
                test_growth_status_empty_and_degraded,
                test_degraded_layers_write_events,
+               test_assistant_acknowledgements_are_not_self_memories,
+               test_write_outcome_and_summary_plan,
                test_memory_layer_state_tracks_write_and_recall,
                test_state_exposes_layer_snapshot,
                test_atomic_json_write_survives_failure,
@@ -4577,6 +4579,59 @@ def test_degraded_layers_write_events():
             eq(store.last_summary.get("status"), "degraded", "摘要失败要标 degraded")
             kinds = [item.get("kind") for item in store.events_recent(20)]
             eq("layer_degraded" in kinds, True, f"摘要失败要落事件：{kinds}")
+        finally:
+            store.db.close()
+
+
+def test_assistant_acknowledgements_are_not_self_memories():
+    """纯确认/承诺不进 `self`；带事件信息的回复仍保留。"""
+    import tempfile
+
+    from app.models.memory_write import _is_acknowledgement
+
+    for text in ("好", "好的", "知道了，那我以后少讲大道理", "我记住了",
+                 "我会注意的", "我会记住这个教训", "好，那我不催",
+                 "收到，谢谢", "没问题，你放心"):
+        eq(_is_acknowledgement(text), True, f"应判为纯确认：{text}")
+    for text in ("我今天去打球了", "好，我刚打球回来", "我会做饭", "我明天去学校"):
+        eq(_is_acknowledgement(text), False, f"不应判为纯确认：{text}")
+
+    body = json.dumps({
+        "facts": [], "world": [], "constraints": [],
+        "self": ["我记住了", "我今天去打球了"],
+        "slots": [], "drop": [],
+    })
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        store = _mk_store(d, _FakeLLM(extract=body))
+        try:
+            _facts, _worlds, _cons, _drops, selfs, _slots = store._extract(
+                "你别发长语音", "好，我记住了")
+            eq(selfs, ["我今天去打球了"], f"确认语应被过滤：{selfs}")
+            eq(store.events_stats().get("self_ack_filtered"), 1,
+               "过滤动作要留痕")
+        finally:
+            store.db.close()
+
+
+def test_write_outcome_and_summary_plan():
+    """写入原因和摘要触发计划要能被审计脚本直接读到。"""
+    import tempfile
+
+    empty = ('{"facts": [], "world": [], "constraints": [], "self": [], '
+             '"slots": [], "drop": []}')
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        store = _mk_store(d, _FakeLLM(extract=empty))
+        try:
+            store.add_turn("你好", "你好呀")
+            eq(store.last_write.get("reason"), "too_short",
+               f"短句无写入应归为 too_short：{store.last_write}")
+            kinds = [e.get("kind") for e in store.events_recent(20)]
+            eq("write_outcome" in kinds, True, f"要落写入结果事件：{kinds}")
+            plan = store.summary_plan()
+            eq(plan["messages"], 2, f"当前消息数：{plan}")
+            eq(plan["trigger_messages"], 8, f"window=2/every=2 首次触发 8 条：{plan}")
+            eq(plan["next_in"], 6, f"还差 6 条：{plan}")
+            eq(plan["would_trigger"], False, "还没到触发线")
         finally:
             store.db.close()
 

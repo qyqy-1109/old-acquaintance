@@ -158,6 +158,8 @@ python benchmark/run_bench.py --fresh --judge       # 47 条记忆用例
 python benchmark/run_bench.py --repeat 8 --ids B11  # 单条重复跑
 python benchmark/run_bench.py --rescore benchmark/results/<report>.json
 python benchmark/run_persona.py                     # 13 条人格探针
+python benchmark/audit_memory.py                    # 写入/摘要/约束口径审计（不调模型）
+python benchmark/run_constraints.py --dry-run       # 20 条显式约束夹具；去掉 --dry-run 才调模型
 ```
 
 评测结果不提交到仓库（`benchmark/results/` 已被忽略）。

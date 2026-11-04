@@ -1826,23 +1826,22 @@ class ChatService:
         snap = layer_health.snapshot(self.user_id)
         now = time.time()
         if snap["summary"]["status"] == "unknown":
-            cfg = getattr(self.store, "cfg", {}) or {}
-            every = int(cfg.get("summarize_every") or 0)
-            window = int(cfg.get("window") or 0)
-            messages = len(self.store.sessions.get(self.store.session, []))
-            retry_at = float(getattr(self.store, "_summarize_retry_at", 0) or 0)
-            if every <= 0:
+            plan = (self.store.summary_plan()
+                    if callable(getattr(self.store, "summary_plan", None)) else {})
+            retry_at = float(plan.get("retry_at") or 0)
+            if not plan.get("enabled", True):
                 item = layer_health.entry("summary", "disabled", "摘要已关闭", now=now)
             elif retry_at > now:
                 item = layer_health.entry(
                     "summary", "degraded",
                     f"上次尝试失败，约 {int(retry_at - now)} 秒后重试", now=now)
-            elif self.store.summaries.get(self.store.session):
+            elif plan.get("summary_exists"):
                 item = layer_health.entry("summary", "ok", "已有摘要", now=now)
             else:
-                trigger = 2 * (window + every)
                 item = layer_health.entry(
-                    "summary", "empty", f"messages {messages}/{trigger}", now=now)
+                    "summary", "empty",
+                    f"messages {plan.get('messages', 0)}/{plan.get('trigger_messages', 0)}",
+                    now=now)
             layer_health.mark(self.user_id, "summary", item["status"], item["detail"], now=now)
             snap["summary"] = item
         if snap["growth"]["status"] == "unknown":

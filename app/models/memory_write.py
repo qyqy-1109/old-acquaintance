@@ -99,6 +99,23 @@ def _looks_like_her_own(text: str) -> bool:
     return bool(_HER_SUBJECT.match(text or ""))
 
 
+# 纯确认/承诺：短、没有事件信息。她回「好，我记住了」不是经历；回「好，我刚打球回来」是。
+_ACK_CORE = re.compile(
+    r"^(?:好的?|好呀|好嘞|行吧?|可以|没问题|明白(?:了)?|知道了|记住了|收到|嗯+|对|是的|当然|放心"
+    r"|我记住了|我明白了|我知道了|我收到了|我会注意|我会记得|我会记住|我会尽量|我以后)")
+_EVENT_HINT = re.compile(
+    r"(刚|今天|昨天|明天|上午|下午|中午|晚上|早上|周末|去了|吃了|打了|看了|做了|买了"
+    r"|回来|出门|上课|下课|上班|下班|正在|我在)")
+
+
+def _is_acknowledgement(text: str) -> bool:
+    """Assistant 的纯确认回复：不该进 `self`（她的经历）。"""
+    normalized = re.sub(r"[\s，,。.!！、；;：:]+", "", str(text or ""))
+    return bool(normalized and len(normalized) <= 30
+                and _ACK_CORE.match(normalized)
+                and not _EVENT_HINT.search(normalized))
+
+
 def _resolve_actor(text: str, actor: str) -> str:
     """入库前定这条记忆的视角：默认用调用方给的，主语是她的就翻成 assistant。"""
     if actor == "user" and _looks_like_her_own(text):
@@ -158,7 +175,7 @@ class WriteMixin:
 
     def add_turn(self, user: str, assistant: str) -> str:
         """记一轮对话，返回一句给用户的备忘（没有新东西就返回空串）。"""
-        self._write_state("unknown", "本轮尚未完成")
+        self._write_state("unknown", "本轮尚未完成", reason="started", emit=False)
         self.last_summary = {}
         self._llm_calls = 0           # 本轮成本计数：给 turn 事件用（见 __init__）
         self._embed_calls = 0
@@ -196,7 +213,7 @@ class WriteMixin:
         if empty:
             log.info("add_turn：assistant 为空（剥掉时间标记后仍为空）→ 不追加这一轮：%r",
                      raw_assistant[:40])
-            self._write_state("empty", "空回复，不构成一轮")
+            self._write_state("empty", "空回复，不构成一轮", reason="empty_reply")
             self.event("turn_empty_skipped", question=str(user or "")[:60])
 
         assistant = cleaned
@@ -210,13 +227,18 @@ class WriteMixin:
         if not self.cfg["auto_extract"]:
             added, dup = self._add_memories(
                 [f"Q: {user}\nA: {assistant[:800]}"], KIND_TURN)
+            reason = ("written" if added else
+                      "duplicate" if dup else
+                      "too_short" if len(str(user).strip()) < 6 else "no_fact")
             self._write_state("ok" if added else "empty",
-                              f"原文写入 {len(added)} 条，重复 {dup} 条")
+                              f"原文写入 {len(added)} 条，重复 {dup} 条",
+                              reason=reason)
             return self._note(len(added), dup, 0)
 
         every = max(1, int(self.cfg["extract_every"] or 1))
         if turn % every:
-            self._write_state("empty", f"未到提炼周期（每 {every} 轮）")
+            self._write_state("empty", f"未到提炼周期（每 {every} 轮）",
+                              reason="cycle_skip")
             return ""
 
         # 显式通道：对方明说「记住这个」就按原话存，不经过提炼器的取舍。
@@ -232,8 +254,10 @@ class WriteMixin:
         if self._continuity_source:
             self._continuity_source["user_text"] = self._continuity_input_user
         if facts is None:  # 提炼失败
-            self._write_state("degraded",
-                              "提炼失败" + ("；显式记忆已写入" if explicit_note else ""))
+            self._write_state(
+                "degraded",
+                "提炼失败" + ("；显式记忆已写入" if explicit_note else ""),
+                reason="llm_fail")
             self.event("layer_degraded", layer="memory_write", error="extract_failed")
             return explicit_note
 
@@ -262,7 +286,8 @@ class WriteMixin:
                 missing = [t.strip() for t in texts_ if t and t.strip()]
                 if missing:
                     self._park_pending(missing, kind_, actor=actor_)
-            self._write_state("degraded", f"embedding 失败，{len(flat)} 条进 pending")
+            self._write_state("degraded", f"embedding 失败，{len(flat)} 条进 pending",
+                              reason="embedding_fail")
             self.event("layer_degraded", layer="memory_write", error="embedding_unavailable")
             self.event("embed_fail", n=len(flat), source="turn")
             return explicit_note
@@ -375,12 +400,16 @@ class WriteMixin:
             parts.append(f"捡回被连坐的 {len(kept)} 条")
         new_count = (len(added) + len(w_added) + len(c_added) + len(s_added)
                      + slot_n + dropped + len(kept))
+        reason = ("written" if new_count else
+                  "too_short" if len(str(user).strip()) < 6 else
+                  "duplicate" if dup else "no_fact")
         if new_count:
             self._write_state(
                 "ok", f"事实 {len(added)} / 世界书 {len(w_added)} / 约束 {len(c_added)}"
-                      f" / 状态 {slot_n} / 作废 {dropped} / 捡回 {len(kept)}")
+                      f" / 状态 {slot_n} / 作废 {dropped} / 捡回 {len(kept)}",
+                reason=reason)
         else:
-            self._write_state("empty", "本轮无新记忆")
+            self._write_state("empty", "本轮无新记忆", reason=reason)
         # 一轮的完整账：观测「提炼产出多少、作废多少、补偿捡回多少」全靠它
         self.event("turn", facts=len(added), world=len(w_added), cons=len(c_added),
                    selfs=len(s_added), slots=slot_n, dup=dup,
@@ -527,9 +556,15 @@ class WriteMixin:
             facts.append({"text": text, "event_group": self._group_for(scene)})
         worlds = strings(data, "world", "lore", "background")[:cap]
         cons = strings(data, "constraints", "constraint", "rules")[:cap]
-        # 她自己的经历：只认第一人称（「我…」）的条目，防模型把用户的事混进来
-        selfs = [t for t in strings(data, "self", "assistant")[:cap]
-                 if t.startswith("我")]
+        # 她自己的经历：只认第一人称（「我…」）的条目，防模型把用户的事混进来；
+        # 纯确认/承诺（「好，我记住了」）不是经历，单独过滤掉并留痕。
+        raw_selfs = strings(data, "self", "assistant")[:cap]
+        selfs = [t for t in raw_selfs
+                 if t.startswith("我") and not _is_acknowledgement(t)]
+        filtered_acks = sum(1 for t in raw_selfs
+                            if t.startswith("我") and _is_acknowledgement(t))
+        if filtered_acks:
+            self.event("self_ack_filtered", n=filtered_acks)
         # 状态槽位：三键齐全才收，防残缺对象污染槽位表
         slots = []
         her_name = str(self.cfg.get("her_name") or "她")

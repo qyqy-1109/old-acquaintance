@@ -186,15 +186,48 @@ class MemoryStore(
 
     # ---------- 执行层状态（交给 ChatService 转交 layer_health） ----------
     @staticmethod
-    def _layer_state(bucket: str, status: str, detail: str = "") -> dict:
+    def _layer_state(bucket: str, status: str, detail: str = "",
+                     reason: str = "") -> dict:
         return {"bucket": bucket, "status": status, "detail": str(detail or ""),
-                "at": time.time()}
+                "reason": str(reason or ""), "at": time.time()}
 
-    def _write_state(self, status: str, detail: str = "") -> None:
-        self.last_write = self._layer_state("memory_write", status, detail)
+    def _write_state(self, status: str, detail: str = "", *, reason: str = "",
+                     emit: bool = True) -> None:
+        self.last_write = self._layer_state(
+            "memory_write", status, detail, reason=reason or status)
+        if emit:
+            try:
+                self.event("write_outcome", status=status,
+                           reason=reason or status, detail=str(detail or "")[:160])
+            except Exception:
+                pass
 
     def _summary_state(self, status: str, detail: str = "") -> None:
         self.last_summary = self._layer_state("summary", status, detail)
 
     def _recall_state(self, status: str, detail: str = "") -> None:
         self.last_recall = self._layer_state("recall", status, detail)
+
+    def summary_plan(self) -> dict:
+        """当前会话的摘要触发计划——给审计脚本和 health 用，不改变行为。"""
+        every = int(self.cfg.get("summarize_every") or 0)
+        window = int(self.cfg.get("window") or 0)
+        history = len(self.sessions.get(self.session, []))
+        cursor = int(self.summary_cursor.get(self.session, 0))
+        trigger = 2 * (window + every)
+        pending_end = max(0, history - window * 2)
+        would_trigger = bool(
+            every > 0 and pending_end > 0 and pending_end - cursor >= every * 2)
+        return {
+            "enabled": every > 0,
+            "messages": history,
+            "window": window,
+            "every": every,
+            "trigger_messages": trigger,
+            "cursor": cursor,
+            "pending_end": pending_end,
+            "would_trigger": would_trigger,
+            "next_in": max(0, trigger - history) if every > 0 else 0,
+            "summary_exists": bool(self.summaries.get(self.session)),
+            "retry_at": float(getattr(self, "_summarize_retry_at", 0) or 0),
+        }
