@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from app import config
 from app.controllers.schema import AckIn, ChatIn, CommandIn, PinIn, WorldIn
 from app.controllers.schema import PromiseCompleteIn, PromiseIn, PromiseMissIn
+from app.services import layer_health
 from app.services.chat_service import ChatService, EmptyReply
 
 router = APIRouter(prefix="/api", tags=["chat"])
@@ -77,6 +78,16 @@ def healthz(request: Request) -> dict:
 
     from app.services import auth, registry
 
+    # 让 /healthz 在没人访问 /api/state 时也有当前默认实例的层状态。
+    # 读取失败不能把健康检查本身拖红；真实执行失败由 P0-20 的事件/状态接管。
+    try:
+        service = getattr(getattr(request, "app", None), "state", None)
+        service = getattr(service, "service", None)
+        if service is not None:
+            service.layer_snapshot()
+    except Exception:
+        pass
+
     return {
         "ok": True,
         "service": "旧识",
@@ -90,6 +101,7 @@ def healthz(request: Request) -> dict:
         "keys_ready": config.keys_ready(),
         "keys": config.keys_status(),
         "first_run": (not config.keys_ready()) or (not auth.has_accounts()),
+        "layers": layer_health.aggregate(),
     }
 
 

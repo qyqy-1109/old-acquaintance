@@ -543,10 +543,19 @@ class RecallMixin:
                 "对方没提起就别主动催，更不要把它的时间说错：\n" + "\n".join(lines)})
 
         vec = self._query_vec(query)
-        world = self.recall(query, top_k=self.cfg["top_k_world"],
-                            kinds={KIND_WORLD}, vec=vec) if vec is not None else []
-        facts = self.recall(query, top_k=top_k,
-                            kinds={KIND_FACT, KIND_TURN}, vec=vec) if vec is not None else []
+        if vec is None:
+            if self.vectors is None or not len(self.vectors):
+                self._recall_state("empty", "没有可召回的记忆")
+            else:
+                self._recall_state("degraded", "embedding 不可用")
+            world, facts = [], []
+        else:
+            world = self.recall(query, top_k=self.cfg["top_k_world"],
+                                kinds={KIND_WORLD}, vec=vec)
+            facts = self.recall(query, top_k=top_k,
+                                kinds={KIND_FACT, KIND_TURN}, vec=vec)
+            hits = len(world) + len(facts)
+            self._recall_state("ok" if hits else "empty", f"hits {hits}")
 
         if world:
             messages.append({"role": "system", "content":

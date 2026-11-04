@@ -95,6 +95,14 @@ python openai_hello.py
 可选能力：`WB_AMAP_KEY`（天气/附近）、`WB_EMOTION_*`（情绪）、`WB_TTS_*`（语音）。
 完整列表见 [`.env.example`](.env.example) 与 [`docs/技术栈.md`](docs/技术栈.md)。
 
+### 日志
+
+日志按来源分目录：`DATA_DIR/logs/<source>/app.log`，`source` 为 `real` / `bench` / `snapshot` / `test`。启动方式会自动识别，也可以用 `WB_LOG_SOURCE` 显式覆盖；多开实例时用 `WB_LOG_INSTANCE` 再分目录。每行都带 `[source/instance]`，不会再让真实运行和 benchmark 混写同一个文件。
+
+### 层状态
+
+`/api/state` 的 `layers` 和 `/api/healthz` 的聚合结果会给出六层状态：`memory_write`、`summary`、`recall`、`continuity`、`growth`、`episode`。状态词固定为 `ok` / `empty` / `degraded` / `disabled` / `unknown`；摘要还没到触发点时显示 `empty (messages 30/32)`，而不是留空白；成长层没有记录是 `empty`，`growth.json` 损坏是 `degraded` 并留档。任何被捕获的层异常都会同时写一条 `events.layer_degraded`，不会只留在日志里。
+
 ### 设置与密钥
 
 - 网页「模型与密钥」可以配置主对话、后台任务和 embedding；保存时尝试热重建服务。
@@ -137,8 +145,10 @@ npm ci
 npm run test:frontend
 
 # 其他离线回归
-python -m unittest tests.test_password_auth tests.test_identity_transport tests.test_frontend_contract
+python -m unittest tests.test_password_auth tests.test_identity_transport
 python -m unittest tests.test_settings_and_persona
+python tests/test_frontend_contract.py
+python tests/test_frontend_build.py   # 类名/图标/构建产物漂移守卫
 ```
 
 评测会真实调用模型，需要有效密钥：
@@ -158,7 +168,8 @@ GitHub Actions 会跑：
 
 - `python -m compileall` 全量语法检查
 - `ruff check --select E9,F63,F7,F82`（未定义名/语法类错误）
-- `tests/test_pure.py` + 密码/身份/前端契约/设置与人格测试
+- `tests/test_pure.py` + 密码/身份/设置与人格测试
+- `tests/test_frontend_contract.py` + `tests/test_frontend_build.py`（契约与构建漂移守卫）
 - `node --check` 前端 JS + `npm run test:frontend`
 
 Docker 构建和 Playwright 浏览器回归未接进 CI；浏览器脚本保留在 `tests/*-browser.mjs` 供本地运行。

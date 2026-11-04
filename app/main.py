@@ -25,6 +25,7 @@ from app.controllers.search_controller import router as search_router
 from app.controllers.session_controller import router as session_router
 from app.controllers.settings_controller import router as settings_router
 from app.log import get
+from app.services import layer_health
 from app.services.chat_service import ChatService
 
 log = get("main")
@@ -196,4 +197,4 @@ def favicon():
 
 @app.get("/api/health", tags=["chat"])
 def health() -> dict:
-    return {"ok": True, "model": config.MODEL}
+    return {"ok": True, "model": config.MODEL, "layers": layer_health.aggregate()}

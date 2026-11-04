@@ -80,6 +80,7 @@ class GrowthBook:
         self.path = path
         self._lock = threading.RLock()
         self.data: dict[str, Any] = copy.deepcopy(DEFAULT_GROWTH)
+        self.load_error = ""
         self._load()
 
     # ---------- 读写 ----------
@@ -98,12 +99,14 @@ class GrowthBook:
                 os.replace(self.path, dst)
             except OSError:
                 dst = ""
+            self.load_error = f"{type(exc).__name__}: {exc}"
             from app.log import get
             get("growth").error("成长层文件解析失败，已留档为 %s：%s",
                                 os.path.basename(dst) if dst else "（留档失败，原文件未动）",
                                 exc)
             return
         if not isinstance(raw, dict):
+            self.load_error = "成长层文件不是 JSON 对象"
             return
         for key, default in DEFAULT_GROWTH.items():
             value = raw.get(key, copy.deepcopy(default))
@@ -132,10 +135,23 @@ class GrowthBook:
         with self._lock:
             return copy.deepcopy(self.data)
 
+    def status(self) -> dict[str, str]:
+        """成长层是否可用：损坏 = degraded；没内容 = empty；有内容 = ok。"""
+        if self.load_error:
+            return {"status": "degraded", "detail": f"读取失败：{self.load_error[:120]}"}
+        snap = self.snapshot()
+        candidates = len(snap.get("candidates") or [])
+        narrative = len(snap.get("narrative") or [])
+        if candidates or narrative:
+            return {"status": "ok",
+                    "detail": f"候选 {candidates} 条 / 叙事 {narrative} 条"}
+        return {"status": "empty", "detail": "还没有成长记录"}
+
     def panel(self, *, candidate_limit: int = 8,
               narrative_limit: int = 6) -> dict[str, Any]:
         """给前端状态页用的紧凑视图：候选、最近叙事、上次漂移检查。"""
         snap = self.snapshot()
+        layer_status = self.status()
         candidates = sorted(
             (c for c in snap.get("candidates") or []
              if c.get("status") == "candidate"),
@@ -143,6 +159,8 @@ class GrowthBook:
             reverse=True,
         )[:max(0, int(candidate_limit))]
         return {
+            "status": layer_status["status"],
+            "status_detail": layer_status["detail"],
             "candidates": [{
                 "field": c.get("field") or "",
                 "text": c.get("text") or "",
@@ -446,6 +464,7 @@ class GrowthBook:
     def reset_for(self, personality, now: float | None = None) -> None:
         """换人设/导入新卡后重置对照基准：旧候选和旧基线不属于新人格。"""
         with self._lock:
+            self.load_error = ""
             self.data["candidates"] = []
             self.data["narrative"] = []
             self.data["stats"] = copy.deepcopy(DEFAULT_GROWTH["stats"])

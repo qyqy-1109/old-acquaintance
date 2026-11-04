@@ -17,7 +17,9 @@ jobs:
       - run: python -m compileall -q app tests
       - run: ruff check --select E9,F63,F7,F82 app tests scripts
       - run: python tests/test_pure.py
-      - run: python -m unittest tests.test_password_auth tests.test_identity_transport tests.test_frontend_contract tests.test_settings_and_persona
+      - run: python -m unittest tests.test_password_auth tests.test_identity_transport tests.test_settings_and_persona
+      - run: python tests/test_frontend_contract.py
+      - run: python tests/test_frontend_build.py
 
   frontend:
     runs-on: ubuntu-latest

@@ -2048,6 +2048,13 @@ def main() -> int:
                test_growth_identity_requires_two_sessions,
                test_growth_drift_guard_blocks_core_rewrite,
                test_growth_candidates_persist_across_restart,
+               test_log_sources_use_separate_paths,
+               test_layer_health_snapshot_and_aggregate,
+               test_healthz_includes_layer_aggregate,
+               test_growth_status_empty_and_degraded,
+               test_degraded_layers_write_events,
+               test_memory_layer_state_tracks_write_and_recall,
+               test_state_exposes_layer_snapshot,
                test_atomic_json_write_survives_failure,
                test_multi_user_data_isolation,
                test_auth_token_issue_and_resolve,
@@ -4440,6 +4447,186 @@ def test_growth_candidates_persist_across_restart():
         eq(snap["candidates"], [], "换人设后旧候选清空")
         eq((snap.get("drift") or {}).get("baseline") is not None, True,
            "换人设后要重建基线")
+
+
+def test_log_sources_use_separate_paths():
+    """真实运行、benchmark、测试/快照的日志必须分目录，不能共用一个 app.log。"""
+    import tempfile
+
+    from app import log as applog
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        real = applog.log_path_for("real", "", d)
+        bench = applog.log_path_for("bench", "", d)
+        nested = applog.log_path_for("bench", "run_1", d)
+        eq(os.path.dirname(real), os.path.join(d, "logs", "real"), "真实运行单独目录")
+        eq(os.path.dirname(bench), os.path.join(d, "logs", "bench"), "benchmark 单独目录")
+        eq(os.path.dirname(nested), os.path.join(d, "logs", "bench", "run_1"),
+           "实例可再分目录")
+        eq(real != bench and bench != nested, True, "三个路径不能相同")
+
+    old = os.environ.pop("WB_LOG_SOURCE", None)
+    try:
+        eq(applog.infer_source(["C:/repo/web.py"]), "real", "普通启动 = real")
+        eq(applog.infer_source(["C:/repo/tests/test_pure.py"]), "test", "tests/ = test")
+        eq(applog.infer_source(["C:/repo/benchmark/run_bench.py"]), "bench",
+           "benchmark/ = bench")
+        eq(applog.infer_source(["C:/repo/_tmptest/probe.py"]), "snapshot",
+           "_tmptest/ = snapshot")
+    finally:
+        if old is None:
+            os.environ.pop("WB_LOG_SOURCE", None)
+        else:
+            os.environ["WB_LOG_SOURCE"] = old
+
+
+def test_layer_health_snapshot_and_aggregate():
+    """六层状态固定词表；聚合不暴露用户 id，degraded 能浮到整体状态。"""
+    import json
+
+    from app.services import layer_health
+
+    layer_health.clear()
+    try:
+        snap = layer_health.snapshot("u1")
+        eq(set(snap), set(layer_health.LAYERS), "六层一个都不能少")
+        eq(snap["summary"]["status"], "unknown", "没跑过就是 unknown")
+
+        layer_health.mark("u1", "summary", "empty", "messages 30/32")
+        layer_health.mark("u1", "growth", "degraded", "growth.json 损坏")
+        snap = layer_health.snapshot("u1")
+        eq(snap["summary"]["status"], "empty", "empty 要保留")
+        eq(snap["growth"]["status"], "degraded", "degraded 要保留")
+
+        agg = layer_health.aggregate()
+        eq(agg["layers"]["growth"]["status"], "degraded", "聚合取最差状态")
+        eq(agg["status"], "degraded", "整体状态也要降级")
+        eq("u1" not in json.dumps(agg), True, "health 聚合不暴露用户 id")
+    finally:
+        layer_health.clear()
+
+
+def test_healthz_includes_layer_aggregate():
+    """匿名 healthz 也要能看到六层聚合，但不能出现用户 id。"""
+    import json
+
+    from app.controllers.chat_controller import healthz
+    from app.services import layer_health
+
+    layer_health.clear()
+    try:
+        out = healthz(None)
+        eq("layers" in out, True, "healthz 要带 layers")
+        eq(set(out["layers"]["layers"]), set(layer_health.LAYERS),
+           "六层聚合要齐全")
+        eq(out["layers"]["status"], "unknown", "没有实例上报时是 unknown")
+        eq("default" not in json.dumps(out["layers"]), True,
+           "聚合视图不能暴露用户 id")
+    finally:
+        layer_health.clear()
+
+
+def test_growth_status_empty_and_degraded():
+    """成长层要能区分“还没有成长”和“文件坏了”。"""
+    import tempfile
+
+    from app.models.growth import GrowthBook
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        path = os.path.join(d, "growth.json")
+        fresh = GrowthBook(path=path)
+        eq(fresh.status()["status"], "empty", "没有文件/内容 = empty")
+
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{not-json")
+        broken = GrowthBook(path=path)
+        eq(broken.status()["status"], "degraded", "损坏 = degraded")
+        eq("读取失败" in broken.status()["detail"], True, "要带原因")
+        eq(os.path.exists(path + ".corrupt"), True, "坏文件要留档")
+        eq(os.path.exists(path), False, "坏文件不能继续当真相")
+
+
+def test_degraded_layers_write_events():
+    """被捕获的层异常要同时留下 events，而不是只在日志里。"""
+    import tempfile
+
+    from app.services import layer_health
+
+    layer_health.clear()
+    svc, saved = _new_growth_svc()
+    try:
+        def boom(*_args, **_kwargs):
+            raise RuntimeError("continuity boom")
+        svc.continuity.render = boom
+        svc.system_prompt("随便聊聊")
+        layers = svc.state()["layers"]
+        eq(layers["continuity"]["status"], "degraded", "连续性异常要标 degraded")
+        kinds = [item.get("kind") for item in svc.store.events_recent(20)]
+        eq("layer_degraded" in kinds, True, f"要落 layer_degraded 事件：{kinds}")
+    finally:
+        _close_growth_svc(svc, saved)
+        layer_health.clear()
+
+    empty = ('{"facts": [], "world": [], "constraints": [], "self": [], '
+             '"slots": [], "drop": []}')
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        store = _mk_store(d, _FakeLLM(extract=empty))   # summary 没准备 → 失败
+        try:
+            _fill(store)
+            store._maybe_summarize()
+            eq(store.last_summary.get("status"), "degraded", "摘要失败要标 degraded")
+            kinds = [item.get("kind") for item in store.events_recent(20)]
+            eq("layer_degraded" in kinds, True, f"摘要失败要落事件：{kinds}")
+        finally:
+            store.db.close()
+
+
+def test_memory_layer_state_tracks_write_and_recall():
+    """写入/摘要/召回的真实返回值要能被状态层读到。"""
+    import tempfile
+
+    from app.models.memory import KIND_FACT
+
+    empty = ('{"facts": [], "world": [], "constraints": [], "self": [], '
+             '"slots": [], "drop": []}')
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        s = _mk_store(d, _FakeLLM(extract=empty))
+        try:
+            s.add_turn("你好", "你好呀")
+            eq(s.last_write.get("status"), "empty", f"无新记忆：{s.last_write}")
+            eq(s.last_summary.get("status"), "empty", f"摘要未触发：{s.last_summary}")
+            eq("messages " in s.last_summary.get("detail", ""), True,
+               f"要说明消息数/阈值：{s.last_summary}")
+
+            s._add_memories(["用户对花生过敏"], KIND_FACT)
+            _messages, recalled = s.build_messages("system", "用户对花生过敏")
+            eq(s.last_recall.get("status"), "ok", f"召回命中：{s.last_recall}")
+            eq("hits " in s.last_recall.get("detail", ""), True,
+               f"要带命中数：{s.last_recall}")
+            eq(bool(recalled), True, "召回结果要真的返回")
+        finally:
+            s.db.close()
+
+
+def test_state_exposes_layer_snapshot():
+    """ChatService.state() 要带六层快照，并给 summary/growth/episode 派生状态。"""
+    from app.services import layer_health
+
+    layer_health.clear()
+    svc, saved = _new_growth_svc()
+    try:
+        layers = svc.state()["layers"]
+        eq(set(layers), set(layer_health.LAYERS), "state 要暴露六层")
+        eq(layers["summary"]["status"], "empty", "没摘要时是 empty")
+        eq("messages " in layers["summary"]["detail"], True,
+           f"要说明差多少条：{layers['summary']['detail']}")
+        eq(layers["growth"]["status"], "empty", "没有成长文件时是 empty")
+        eq(svc.state()["growth"]["status"], "empty", "成长面板也要标 empty")
+        eq(layers["episode"]["status"], "disabled", "episode 尚未实现")
+        eq(layers["memory_write"]["status"], "unknown", "执行点接入前是 unknown")
+    finally:
+        _close_growth_svc(svc, saved)
+        layer_health.clear()
 
 
 def test_growing_base_fields_append_only_and_pin():

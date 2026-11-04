@@ -158,6 +158,8 @@ class WriteMixin:
 
     def add_turn(self, user: str, assistant: str) -> str:
         """记一轮对话，返回一句给用户的备忘（没有新东西就返回空串）。"""
+        self._write_state("unknown", "本轮尚未完成")
+        self.last_summary = {}
         self._llm_calls = 0           # 本轮成本计数：给 turn 事件用（见 __init__）
         self._embed_calls = 0
         self._continuity_updates = []
@@ -194,6 +196,7 @@ class WriteMixin:
         if empty:
             log.info("add_turn：assistant 为空（剥掉时间标记后仍为空）→ 不追加这一轮：%r",
                      raw_assistant[:40])
+            self._write_state("empty", "空回复，不构成一轮")
             self.event("turn_empty_skipped", question=str(user or "")[:60])
 
         assistant = cleaned
@@ -207,10 +210,13 @@ class WriteMixin:
         if not self.cfg["auto_extract"]:
             added, dup = self._add_memories(
                 [f"Q: {user}\nA: {assistant[:800]}"], KIND_TURN)
+            self._write_state("ok" if added else "empty",
+                              f"原文写入 {len(added)} 条，重复 {dup} 条")
             return self._note(len(added), dup, 0)
 
         every = max(1, int(self.cfg["extract_every"] or 1))
         if turn % every:
+            self._write_state("empty", f"未到提炼周期（每 {every} 轮）")
             return ""
 
         # 显式通道：对方明说「记住这个」就按原话存，不经过提炼器的取舍。
@@ -226,6 +232,9 @@ class WriteMixin:
         if self._continuity_source:
             self._continuity_source["user_text"] = self._continuity_input_user
         if facts is None:  # 提炼失败
+            self._write_state("degraded",
+                              "提炼失败" + ("；显式记忆已写入" if explicit_note else ""))
+            self.event("layer_degraded", layer="memory_write", error="extract_failed")
             return explicit_note
 
         # 作废前先记下它们原本是什么类型，补偿回来的条目要沿用同样的类型
@@ -253,6 +262,8 @@ class WriteMixin:
                 missing = [t.strip() for t in texts_ if t and t.strip()]
                 if missing:
                     self._park_pending(missing, kind_, actor=actor_)
+            self._write_state("degraded", f"embedding 失败，{len(flat)} 条进 pending")
+            self.event("layer_degraded", layer="memory_write", error="embedding_unavailable")
             self.event("embed_fail", n=len(flat), source="turn")
             return explicit_note
         # **部分**失败不用在这里特判：`_embed` 分片后会把失败的条目返回成 `None`，
@@ -362,6 +373,14 @@ class WriteMixin:
             parts.append(f"作废旧记忆 {dropped} 条")
         if kept:
             parts.append(f"捡回被连坐的 {len(kept)} 条")
+        new_count = (len(added) + len(w_added) + len(c_added) + len(s_added)
+                     + slot_n + dropped + len(kept))
+        if new_count:
+            self._write_state(
+                "ok", f"事实 {len(added)} / 世界书 {len(w_added)} / 约束 {len(c_added)}"
+                      f" / 状态 {slot_n} / 作废 {dropped} / 捡回 {len(kept)}")
+        else:
+            self._write_state("empty", "本轮无新记忆")
         # 一轮的完整账：观测「提炼产出多少、作废多少、补偿捡回多少」全靠它
         self.event("turn", facts=len(added), world=len(w_added), cons=len(c_added),
                    selfs=len(s_added), slots=slot_n, dup=dup,

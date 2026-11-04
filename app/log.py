@@ -18,14 +18,78 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
 from logging.handlers import TimedRotatingFileHandler
 
 from app import config
 
-_FORMAT = "%(asctime)s %(levelname)-7s [%(name)s] %(message)s"
+_FORMAT = ("%(asctime)s %(levelname)-7s "
+           "[%(log_source)s/%(log_instance)s] [%(name)s] %(message)s")
 _DATEFMT = "%Y-%m-%d %H:%M:%S"
 _configured = False
+_SOURCES = ("real", "bench", "snapshot", "test")
+
+
+def _safe_token(value: str, default: str = "") -> str:
+    token = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(value or "").strip())
+    return token.strip("_") or default
+
+
+def infer_source(argv: list[str] | None = None) -> str:
+    """没有显式 WB_LOG_SOURCE 时，按启动路径识别来源。
+
+    识别错只影响日志分目录，不影响功能；显式环境变量永远优先。
+    """
+    explicit = _safe_token(os.environ.get("WB_LOG_SOURCE", ""), "").lower()
+    if explicit in _SOURCES:
+        return explicit
+    joined = " ".join(argv if argv is not None else sys.argv).replace("\\", "/").lower()
+    if "_tmptest" in joined or "/snapshot" in joined:
+        return "snapshot"
+    if "benchmark/" in joined or "run_bench" in joined or "run_persona" in joined:
+        return "bench"
+    if "tests/" in joined or "unittest" in joined or "pytest" in joined:
+        return "test"
+    return "real"
+
+
+def source_name() -> str:
+    return infer_source()
+
+
+def instance_name() -> str:
+    return _safe_token(os.environ.get("WB_LOG_INSTANCE", ""), "")
+
+
+def log_path_for(source: str | None = None, instance: str | None = None,
+                 data_dir: str | None = None) -> str:
+    """日志文件路径：`<DATA_DIR>/logs/<source>[/<instance>]/app.log`。"""
+    source = _safe_token(source or source_name(), "real").lower()
+    if source not in _SOURCES:
+        source = "real"
+    instance = _safe_token(instance if instance is not None else instance_name(), "")
+    base = os.path.join(data_dir or config.DATA_DIR, "logs", source)
+    if instance:
+        base = os.path.join(base, instance)
+    return os.path.join(base, "app.log")
+
+
+def context() -> dict[str, str]:
+    return {"source": source_name(), "instance": instance_name() or "-",
+            "file": log_path_for()}
+
+
+class _ContextFilter(logging.Filter):
+    def __init__(self, source: str, instance: str):
+        super().__init__()
+        self.source = source
+        self.instance = instance or "-"
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.log_source = self.source
+        record.log_instance = self.instance
+        return True
 
 
 def force_utf8(stream) -> None:
@@ -64,18 +128,23 @@ def setup() -> None:
     root.propagate = False                      # 不再往 root 冒泡，避免重复输出
     fmt = logging.Formatter(_FORMAT, datefmt=_DATEFMT)
 
+    source = source_name()
+    instance = instance_name()
+    ctx = _ContextFilter(source, instance)
+
     console = logging.StreamHandler()           # 控制台（stderr，与 uvicorn 同一路）
     force_utf8_streams(console)                 # GBK 控制台：日志与 print 中文都会乱码
     console.setFormatter(fmt)
+    console.addFilter(ctx)
     root.addHandler(console)
 
-    logdir = os.path.join(config.DATA_DIR, "logs")
-    os.makedirs(logdir, exist_ok=True)
+    path = log_path_for(source, instance)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     keep = int(os.environ.get("WB_LOG_KEEP") or 14)
     filelog = TimedRotatingFileHandler(
-        os.path.join(logdir, "app.log"),
-        when="midnight", backupCount=keep, encoding="utf-8")
+        path, when="midnight", backupCount=keep, encoding="utf-8")
     filelog.setFormatter(fmt)
+    filelog.addFilter(ctx)
     root.addHandler(filelog)
 
     # uvicorn 自己的日志（访问记录、ASGI 异常栈）也接进文件——
@@ -85,6 +154,9 @@ def setup() -> None:
         u = logging.getLogger(name)
         if filelog not in u.handlers:
             u.addHandler(filelog)
+
+    logging.getLogger("app.log").info(
+        "日志写入 %s（source=%s，instance=%s）", path, source, instance or "-")
 
 
 def get(name: str) -> logging.Logger:

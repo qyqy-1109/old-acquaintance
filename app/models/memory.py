@@ -170,6 +170,11 @@ class MemoryStore(
         # 世界书召回和事实召回是两次独立 `recall`，同一条过期待办会被跳过两次——
         # 计数口径下 `stale` 会翻倍。按条目 id 去重才是「本轮挡掉了几条」。
         self._stale_skipped: set = set()
+        # 执行层状态：由各 Mixin 写入，ChatService 统一转交 layer_health。
+        # 不在 Model 层 import Service，保持 Model → utils 的单向依赖。
+        self.last_write: dict = {}
+        self.last_summary: dict = {}
+        self.last_recall: dict = {}
         # 场景 → 事件组的映射（`T85` 第 2 步）：提炼器给每条 fact 一个 **scene 标签**，
         # 同一个场景的条目（跨轮复述也算）归到同一个 `event_group`，时间轴/统计就能折叠。
         # **只放内存**：它是"这一场戏"的运行时归属，不是记忆内容本身；落库要么加列做迁移，
@@ -178,3 +183,18 @@ class MemoryStore(
         self._last_group_ts: tuple | None = None   # 事件组回填时的"上一条"(ts, 组号)
 
         self._load()
+
+    # ---------- 执行层状态（交给 ChatService 转交 layer_health） ----------
+    @staticmethod
+    def _layer_state(bucket: str, status: str, detail: str = "") -> dict:
+        return {"bucket": bucket, "status": status, "detail": str(detail or ""),
+                "at": time.time()}
+
+    def _write_state(self, status: str, detail: str = "") -> None:
+        self.last_write = self._layer_state("memory_write", status, detail)
+
+    def _summary_state(self, status: str, detail: str = "") -> None:
+        self.last_summary = self._layer_state("summary", status, detail)
+
+    def _recall_state(self, status: str, detail: str = "") -> None:
+        self.last_recall = self._layer_state("recall", status, detail)

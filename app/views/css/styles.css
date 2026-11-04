@@ -134,6 +134,7 @@
   .wizard-step-num { display: grid; width: 18px; height: 18px; place-items: center; border: 1px solid currentColor; border-radius: 50%; font-size: 9px; }
   .wizard-step.is-active { border-color: var(--color-line); background: #ffffffc9; color: var(--color-ink); box-shadow: 0 3px 12px #24382108; }
   .wizard-step.is-done { color: var(--color-brand); }
+  .wizard-step.is-pending { color: var(--color-faint); }
   .wizard-step-optional { font-style: normal; color: var(--color-faint); }
   .wizard-step-arrow { color: var(--color-faint); font-size: 10px; }
   .entry-panel { min-width: 0; }
@@ -178,6 +179,7 @@
   .growth-narrative p { margin-top: 2px; color: var(--color-ink); font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
   .growth-drift { margin-top: 18px; color: var(--color-muted); font-size: 11px; line-height: 1.7; white-space: pre-line; }
   .growth-drift.blocked { color: #985665; }
+  .growth-panel.is-degraded .growth-status { color: #985665; }
   .growth-empty { color: var(--color-muted); font-size: 12px; line-height: 1.7; }
 }
 

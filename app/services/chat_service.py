@@ -15,6 +15,7 @@ from openai import OpenAI
 
 from app import config
 from app.models import GrowthBook, MemoryStore, Personality, UserProfile, WorldBook
+from app.services import layer_health
 from app.models.growth import LIST_FIELDS, SCALAR_FIELDS, texts_of
 from app.models.memory import KIND_CONSTRAINT, KIND_WORLD
 from app.models.memory_opinions import promotion_patch
@@ -431,8 +432,11 @@ class ChatService:
             continuity = self.continuity.render(question, now=time.time())
             if continuity:
                 prompt += continuity + "\n\n"
+                self._mark_layer("continuity", "ok", "本轮已注入")
+            else:
+                self._mark_layer("continuity", "empty", "没有进行中的话题")
         except Exception as exc:
-            log.warning("读取话题连续性失败（本轮跳过）：%s", exc)
+            self._degraded("continuity", exc, "读取失败，本轮跳过")
         # 【你和他的关系】（`#146`）：称呼、阶段、承诺、关心方式。
         # 紧跟在"她自己的此刻"后面——一个说"我是谁/我在干嘛"，一个说"我们到哪一步了"。
         # 它只给**事实与口吻**，不替她写台词；阶段按可数的事实（天数／消息数）推进。
@@ -441,7 +445,7 @@ class ChatService:
             try:
                 prompt += rel.render(time.time(), self._user_msg_count(), scene_text=question) + "\n\n"
             except Exception as exc:            # 关系层坏掉不该让整轮对话崩
-                log.warning("读关系层失败（本轮跳过这一段）：%s: %s", type(exc).__name__, exc)
+                self._degraded("relationship", exc, "读取失败，本轮跳过这一段")
         weather_relevant = any(word in str(question or "") for word in (
             "天气", "下雨", "下雪", "温度", "气温", "几度", "带伞", "雨伞", "出门", "外面冷", "外面热"))
         if self.weather.enabled and weather_relevant:
@@ -519,7 +523,7 @@ class ChatService:
             if not ok:
                 # **cursor 不推进**：这批对话留到下个周期检查点重试。
                 # 踩过：失败也推进，演化就静默丢了，而日志还印着「已微调」。
-                log.warning("性格模板演化失败，稍后重试：%s", msg)
+                self._degraded("growth", msg, "性格模板演化失败，稍后重试")
                 self.store.event("evolve", ok=False, error=str(msg)[:80])
                 return
             self._evolved_pos = len(hist)
@@ -529,7 +533,7 @@ class ChatService:
             self.store.event("evolve", ok=True, turns=len(new_turns) // 2,
                              note=str(msg or "")[:80])
         except Exception as exc:
-            log.error("性格演化跳过：%s: %s", type(exc).__name__, exc)
+            self._degraded("growth", exc, "性格演化跳过，下个周期重试")
 
     def _advance_life(self) -> None:
         """聊天和后台心跳都会推进她的生活；错过的时段最多补几格。
@@ -740,6 +744,13 @@ class ChatService:
         except Exception as exc:              # 查不到就什么都不注入，绝不影响对话
             log.warning("附近场所查询异常（本轮不注入）：%s: %s", type(exc).__name__, exc)
         messages, recalled = self.store.build_messages(self.system_prompt(question), question)
+        recall_state = getattr(self.store, "last_recall", {}) or {}
+        if recall_state:
+            self._mark_layer("recall", recall_state.get("status", "unknown"),
+                             recall_state.get("detail", ""))
+        else:
+            self._mark_layer("recall", "ok" if recalled else "empty",
+                             f"hits {len(recalled)}")
         life_history = self.life.history_for(question, limit=config.LIFE_HISTORY_LIMIT)
         if life_history:
             messages.append({"role": "system", "content": life_history})
@@ -1077,6 +1088,14 @@ class ChatService:
                             start -= 1
                         turn["start_seq"] = start
         note = self.store.add_turn(question, answer)
+        write_state = getattr(self.store, "last_write", {}) or {}
+        if write_state:
+            self._mark_layer("memory_write", write_state.get("status", "unknown"),
+                             write_state.get("detail", ""))
+        summary_state = getattr(self.store, "last_summary", {}) or {}
+        if summary_state:
+            self._mark_layer("summary", summary_state.get("status", "unknown"),
+                             summary_state.get("detail", ""))
         self.store.save()
         if delivery_id is not None:
             self.discard_delivered_turn(delivery_id)
@@ -1779,6 +1798,70 @@ class ChatService:
 
     # ==================== 状态 ====================
 
+    def _mark_layer(self, layer: str, status: str, detail: str = "") -> None:
+        # 轻量测试替身可能没走 __init__；没有 user_id 就跳过状态上报。
+        uid = getattr(self, "user_id", None)
+        if uid is None:
+            return
+        layer_health.mark(uid, layer, status, detail)
+
+    def _degraded(self, layer: str, error, detail: str = "") -> None:
+        """统一记录“这层坏了但主流程继续”：状态 + events + 一条 WARNING。"""
+        if isinstance(error, BaseException):
+            message = f"{type(error).__name__}: {error}"
+        else:
+            message = str(error or "")
+        message = message[:160]
+        self._mark_layer(layer, "degraded", detail or message)
+        store = getattr(self, "store", None)
+        if store is not None:
+            try:
+                store.event("layer_degraded", layer=layer, error=message)
+            except Exception:
+                pass
+        log.warning("层降级 [%s]：%s", layer, message)
+
+    def layer_snapshot(self) -> dict:
+        """六层状态。summary/growth/episode 先给派生状态，P0-20 再接入真实执行点。"""
+        snap = layer_health.snapshot(self.user_id)
+        now = time.time()
+        if snap["summary"]["status"] == "unknown":
+            cfg = getattr(self.store, "cfg", {}) or {}
+            every = int(cfg.get("summarize_every") or 0)
+            window = int(cfg.get("window") or 0)
+            messages = len(self.store.sessions.get(self.store.session, []))
+            retry_at = float(getattr(self.store, "_summarize_retry_at", 0) or 0)
+            if every <= 0:
+                item = layer_health.entry("summary", "disabled", "摘要已关闭", now=now)
+            elif retry_at > now:
+                item = layer_health.entry(
+                    "summary", "degraded",
+                    f"上次尝试失败，约 {int(retry_at - now)} 秒后重试", now=now)
+            elif self.store.summaries.get(self.store.session):
+                item = layer_health.entry("summary", "ok", "已有摘要", now=now)
+            else:
+                trigger = 2 * (window + every)
+                item = layer_health.entry(
+                    "summary", "empty", f"messages {messages}/{trigger}", now=now)
+            layer_health.mark(self.user_id, "summary", item["status"], item["detail"], now=now)
+            snap["summary"] = item
+        if snap["growth"]["status"] == "unknown":
+            if getattr(self, "growth", None):
+                state = self.growth.status()
+                item = layer_health.entry(
+                    "growth", state["status"], state["detail"], now=now)
+            else:
+                item = layer_health.entry(
+                    "growth", "empty", "成长层未初始化", now=now)
+            layer_health.mark(self.user_id, "growth", item["status"], item["detail"], now=now)
+            snap["growth"] = item
+        if snap["episode"]["status"] == "unknown":
+            item = layer_health.entry(
+                "episode", "disabled", "episode 层尚未实现", now=now)
+            layer_health.mark(self.user_id, "episode", item["status"], item["detail"], now=now)
+            snap["episode"] = item
+        return snap
+
     def state(self) -> dict:
         return {
             "model": config.MODEL,
@@ -1802,6 +1885,7 @@ class ChatService:
                       "candidates": [], "candidate_count": 0, "active_count": 0,
                       "narrative": [], "drift": None, "stats": {}}
             ),
+            "layers": self.layer_snapshot(),
             "profile": self.profile.summary(),
             "profile_text": self.profile.render(),
             "memory": self.store.stats(),

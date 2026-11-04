@@ -491,6 +491,9 @@ class StorageMixin:
         started = time.perf_counter()
         got = self._embed([query])
         if not got:
+            event = getattr(self, "event", None)
+            if callable(event):
+                event("layer_degraded", layer="recall", error="embedding_unavailable")
             log.warning("phase=recall elapsed_ms=%d outcome=embedding_unavailable",
                         round((time.perf_counter() - started) * 1000))
             return None

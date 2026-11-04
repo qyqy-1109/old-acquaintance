@@ -260,16 +260,21 @@ class ForgetMixin:
         every = int(self.cfg["summarize_every"] or 0)
         window = int(self.cfg["window"] or 0)
         if every <= 0:
+            self._summary_state("disabled", "摘要已关闭")
             return
         # 上一批失败的退避期：不推进游标是对的（不丢摘要），但每轮都重试不行
         # ——模型长期不可用（欠费/断网/限流）时会每轮白烧一次调用。
         if time.time() < self._summarize_retry_at:
+            self._summary_state(
+                "degraded", f"上次失败，约 {int(self._summarize_retry_at - time.time())} 秒后重试")
             return
         history = self.sessions.get(self.session, [])
         cursor = int(self.summary_cursor.get(self.session, 0))
         # 窗口之外的部分是已经进不了模型的；其中还没被摘要过的才是待办
         pending_end = len(history) - window * 2
+        trigger = 2 * (window + every)
         if pending_end <= 0 or pending_end - cursor < every * 2:
+            self._summary_state("empty", f"messages {len(history)}/{trigger}")
             return
         chunk = history[cursor:pending_end]
         text = self._summarize(chunk, self.summaries.get(self.session, ""))
@@ -288,9 +293,12 @@ class ForgetMixin:
             else:
                 self._summarize_retry_at = (time.time() + delay) if delay > 0 else 0.0
         if text is not None:
+            self._summary_state("ok", f"chunk {len(chunk)} / chars {len(text)}")
             self.event("summarize", ok=True, cursor=pending_end,
                        chunk=len(chunk), chars=len(text))
         else:
+            self._summary_state("degraded", "摘要调用失败，游标未推进")
+            self.event("layer_degraded", layer="summary", error="摘要调用失败")
             self.event("summarize", ok=False, cursor=cursor,
                        chunk=len(chunk), retry_in=delay)
 

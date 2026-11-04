@@ -1163,11 +1163,19 @@ function renderGrowth(data = {}) {
   const version = Number(data.version || 1) || 1;
   const candidateCount = Number(data.candidate_count || candidates.length) || 0;
   const activeCount = Number(data.active_count || 0) || 0;
-  const summary = [`v${version}`];
-  if (candidateCount) summary.push(`${candidateCount} 条候选`);
-  if (activeCount) summary.push(`${activeCount} 条已转正`);
-  summary.push(narrative.length ? `最近 ${narrative.length} 条成长` : "还没有成长记录");
-  $("growth-status").textContent = summary.join(" · ");
+  const panel = document.querySelector(".growth-panel");
+  const degraded = data.status === "degraded";
+  if (panel) panel.classList.toggle("is-degraded", degraded);
+  if (degraded) {
+    $("growth-status").textContent =
+      `成长记录读取失败 · ${data.status_detail || "已留档，等待人工检查"}`;
+  } else {
+    const summary = [`v${version}`];
+    if (candidateCount) summary.push(`${candidateCount} 条候选`);
+    if (activeCount) summary.push(`${activeCount} 条已转正`);
+    summary.push(narrative.length ? `最近 ${narrative.length} 条成长` : "还没有成长记录");
+    $("growth-status").textContent = summary.join(" · ");
+  }
 
   const candidateList = $("growth-candidates");
   candidateList.replaceChildren();
