@@ -7,8 +7,9 @@
     log.info("记住 %s 条", n)      # 级别：debug < info < warning < error
 
 格式：2026-09-23 21:04:47 WARNING [memory] 保存失败：…
-文件：DATA_DIR/logs/app.log，每天零点滚动一份（app.log.2026-09-23），默认留 14 天
-——按时间段筛选就是按日期文件翻；按级别/来源筛选直接 grep。
+文件：DATA_DIR/logs/<source>[/<instance>]/app.log，source 为 real / bench / snapshot / test，
+每天零点滚动一份（app.log.2026-09-23），默认留 14 天；用 WB_LOG_SOURCE / WB_LOG_INSTANCE 显式覆盖。
+——按时间段筛选就是按日期文件翻；按级别/模块筛选直接 grep。
 
 只接管 app.* 命名空间，不碰 uvicorn 自己的日志，两边不会重复。
 级别用环境变量 WB_LOG_LEVEL 调（默认 INFO，排查问题时设 DEBUG，不用改代码）。

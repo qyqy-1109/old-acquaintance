@@ -486,7 +486,7 @@ def _drop_data_dir(path: str) -> None:
     """清空本次专用的数据目录。**必须先把日志文件句柄关掉。**
 
     踩过（T39）：`import app` 时 `app/log.py` 的 `TimedRotatingFileHandler` 已经把
-    `_bdata/logs/app.log` 打开了，而 Windows 删不掉被占用的文件——`--fresh` 会直接
+    `_bdata/logs/bench/app.log` 打开了，而 Windows 删不掉被占用的文件——`--fresh` 会直接
     `PermissionError: [WinError 32]` 崩掉，把整个评测挡在门外。
     """
     import logging
