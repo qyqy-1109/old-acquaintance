@@ -87,6 +87,7 @@ class StorageMixin:
              "ts": g("ts"), "session": g("session"),
              "hits": g("hits"), "last_hit": g("last_hit"),
              "event_date": g("event_date"), "actor": g("actor"),
+             "scene": g("scene"), "significance": g("significance"),
              "relaxed_at": g("relaxed_at")}
         if g("explicit"):
             m["explicit"] = True
@@ -94,7 +95,7 @@ class StorageMixin:
 
     def _load(self) -> None:
         cols = ("id,text,kind,ts,session,hits,last_hit,explicit,event_date,actor,"
-                "relaxed_at,vec")
+                "scene,significance,relaxed_at,vec")
         rows = [dict(r) for r in self.db.execute(
             f"SELECT {cols} FROM memories WHERE archived_at IS NULL ORDER BY id")]
         # 相对词条目迁移（第二批）：存量条目里的「明天/今天」是以【写入那天】为锚的，
@@ -368,12 +369,13 @@ class StorageMixin:
         with self._lock, self.db:
             cur = self.db.execute(
                 "INSERT INTO memories(text,kind,ts,session,hits,last_hit,explicit,"
-                "event_date,actor,vec) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?)",
+                "event_date,actor,scene,significance,vec) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 (entry["text"], entry.get("kind", KIND_FACT), float(entry.get("ts") or 0),
                  entry.get("session"), int(entry.get("hits") or 0),
                  float(entry.get("last_hit") or 0), 1 if entry.get("explicit") else 0,
                  entry.get("event_date"), entry.get("actor") or "user",
+                 entry.get("scene"), entry.get("significance"),
                  vec.tobytes() if vec is not None else None))
             entry["id"] = int(cur.lastrowid)
 
@@ -388,9 +390,13 @@ class StorageMixin:
         if not entry.get("id"):
             return
         with self._lock, self.db:
-            self.db.execute("UPDATE memories SET kind=?, text=?, ts=? WHERE id=?",
-                            (entry.get("kind"), entry.get("text"),
-                             float(entry.get("ts") or 0), entry["id"]))
+            self.db.execute(
+                "UPDATE memories SET kind=?, text=?, ts=?, "
+                "scene=COALESCE(?, scene), significance=COALESCE(?, significance) "
+                "WHERE id=?",
+                (entry.get("kind"), entry.get("text"),
+                 float(entry.get("ts") or 0), entry.get("scene"),
+                 entry.get("significance"), entry["id"]))
             if vec is not None:
                 self.db.execute("UPDATE memories SET vec=? WHERE id=?",
                                 (np.asarray(vec, dtype=np.float32).tobytes(), entry["id"]))

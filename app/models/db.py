@@ -46,6 +46,8 @@ CREATE TABLE IF NOT EXISTS memories (
     explicit        INTEGER NOT NULL DEFAULT 0,
     event_date      TEXT,
     actor           TEXT,
+    scene           TEXT,          -- 共同经历/事实所属的场景标签
+    significance    INTEGER,       -- episode 的重要度 0-100（其它 kind 可为 NULL）
     relaxed_at      REAL,          -- 约束的失效时刻：NULL = 仍然生效（见 relax_constraints）
     vec             BLOB,
     archived_at     REAL,
@@ -216,6 +218,10 @@ def connect(path: str) -> sqlite3.Connection:
         # 约束是全系统唯一只增不减的一层，被放宽后既不能继续当禁令，
         # 也不该整条消失——见 memory.relax_constraints()。
         con.execute("ALTER TABLE memories ADD COLUMN relaxed_at REAL")
+    if "scene" not in cols:
+        con.execute("ALTER TABLE memories ADD COLUMN scene TEXT")
+    if "significance" not in cols:
+        con.execute("ALTER TABLE memories ADD COLUMN significance INTEGER")
     life_event_cols = {row[1] for row in con.execute("PRAGMA table_info(life_events)")}
     if "hidden_at" not in life_event_cols:
         con.execute("ALTER TABLE life_events ADD COLUMN hidden_at REAL")

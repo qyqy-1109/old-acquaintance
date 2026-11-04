@@ -1,0 +1,12 @@
+[
+  {"id": "E01", "expect_episode": false, "why": "future plan", "user": "周末我们一起去江边骑车吧", "assistant": "好呀，我们一起去"},
+  {"id": "E02", "expect_episode": true, "why": "first shared movie", "user": "这是我们第一次一起看电影", "assistant": "嗯，我会记住"},
+  {"id": "E03", "expect_episode": true, "why": "shared hospital visit", "user": "今天你陪我去了医院，谢谢你", "assistant": "不客气，我陪着你"},
+  {"id": "E04", "expect_episode": true, "why": "shared concert", "user": "上周我们一起去看演唱会了", "assistant": "那天你特别开心"},
+  {"id": "E05", "expect_episode": true, "why": "shared cooking", "user": "昨天我们一起做饭，你负责切菜", "assistant": "对，我还差点切到手"},
+  {"id": "E06", "expect_episode": false, "why": "user alone", "user": "我今天自己去跑步了", "assistant": "跑得怎么样"},
+  {"id": "E07", "expect_episode": false, "why": "assistant alone", "user": "你今天在家干嘛", "assistant": "我在家看了一下午剧"},
+  {"id": "E08", "expect_episode": false, "why": "future travel", "user": "下个月我们一起去海边吧", "assistant": "好啊，到时候一起"},
+  {"id": "E09", "expect_episode": true, "why": "shared milestone", "user": "今天是我们认识一周年", "assistant": "是啊，一年了"},
+  {"id": "E10", "expect_episode": false, "why": "promise / acknowledgment", "user": "你刚才说你会陪我", "assistant": "嗯，我会陪着你"}
+]

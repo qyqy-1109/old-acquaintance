@@ -2053,6 +2053,13 @@ def main() -> int:
                test_healthz_includes_layer_aggregate,
                test_growth_status_empty_and_degraded,
                test_degraded_layers_write_events,
+               test_episode_roundtrip_and_injection,
+               test_old_memory_schema_adds_episode_columns,
+               test_episode_extraction_from_model_output,
+               test_episode_future_and_fact_dedup,
+               test_episode_scene_reuse_gets_fresh_label,
+               test_episode_cap_and_protection,
+               test_her_name_subject_is_reassigned_to_assistant,
                test_assistant_acknowledgements_are_not_self_memories,
                test_write_outcome_and_summary_plan,
                test_memory_layer_state_tracks_write_and_recall,
@@ -4579,6 +4586,233 @@ def test_degraded_layers_write_events():
             eq(store.last_summary.get("status"), "degraded", "摘要失败要标 degraded")
             kinds = [item.get("kind") for item in store.events_recent(20)]
             eq("layer_degraded" in kinds, True, f"摘要失败要落事件：{kinds}")
+        finally:
+            store.db.close()
+
+
+def test_episode_roundtrip_and_injection():
+    """episode 要带 scene/significance、actor=shared，并常驻进提示词。"""
+    import tempfile
+
+    from app.models.memory import KIND_EPISODE
+    from app.models.memory_write import _resolve_actor
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        text = "我们一起去了江边骑车"
+        store = _mk_store(d, _FakeLLM())
+        try:
+            added, _dup = store._add_memories(
+                [text], KIND_EPISODE, actor="shared",
+                metadata={text: {"scene": "江边骑车", "significance": 91}})
+            eq(added, [text], "episode 要能写入")
+            item = next(m for m in store.memories if m["text"] == text)
+            eq(item["kind"], KIND_EPISODE, "kind 必须是 episode")
+            eq(item["actor"], "shared", "共同经历用 shared 视角")
+            eq(item["scene"], "江边骑车", "scene 要落库")
+            eq(item["significance"], 91, "significance 要落库")
+            eq(_resolve_actor(text, "shared"), "shared", "视角守卫不能改写 shared")
+            messages, _recalled = store.build_messages("system", "今天干嘛")
+            body = "\n".join(m["content"] for m in messages)
+            eq("【你们一起经历过的事】" in body, True, "episode 要常驻注入")
+            eq(text in body, True, "episode 正文要进提示词")
+            store.save()
+        finally:
+            store.db.close()
+
+        reopened = _mk_store(d, _FakeLLM())
+        try:
+            item = next(m for m in reopened.memories if m["text"] == text)
+            eq(item["scene"], "江边骑车", "重启后 scene 还在")
+            eq(item["significance"], 91, "重启后 significance 还在")
+        finally:
+            reopened.db.close()
+
+
+def test_old_memory_schema_adds_episode_columns():
+    """旧库没有 scene/significance 时，connect 迁移要补列且不丢旧行。"""
+    import sqlite3
+    import tempfile
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        path = os.path.join(d, "memory.db")
+        con = sqlite3.connect(path)
+        con.execute("""
+            CREATE TABLE memories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL,
+                kind TEXT NOT NULL, ts REAL NOT NULL, session TEXT,
+                hits INTEGER NOT NULL DEFAULT 0, last_hit REAL NOT NULL DEFAULT 0,
+                explicit INTEGER NOT NULL DEFAULT 0, event_date TEXT, actor TEXT,
+                relaxed_at REAL, vec BLOB, archived_at REAL, archived_reason TEXT
+            )
+        """)
+        con.execute("INSERT INTO memories(text,kind,ts,session) VALUES(?,?,?,?)",
+                    ("旧记忆", "fact", 1.0, "default"))
+        con.commit()
+        con.close()
+
+        store = _mk_store(d, _FakeLLM())
+        try:
+            cols = {row[1] for row in store.db.execute("PRAGMA table_info(memories)")}
+            eq("scene" in cols, True, "旧库要补 scene 列")
+            eq("significance" in cols, True, "旧库要补 significance 列")
+            eq(len(store.memories), 1, "旧行不能丢")
+            eq(store.memories[0]["text"], "旧记忆", "旧文本保留")
+            eq(store.memories[0].get("scene"), None, "旧行新列为空")
+        finally:
+            store.db.close()
+
+
+def test_episode_extraction_from_model_output():
+    """提炼器的 episode 字段要被解析并写成共享经历。"""
+    import tempfile
+
+    from app.models.memory import KIND_EPISODE
+
+    body = json.dumps({
+        "facts": [], "world": [], "constraints": [], "self": [], "slots": [],
+        "drop": [],
+        "episode": [{"text": "我们一起去了江边骑车", "scene": "江边骑车",
+                     "significance": 88}],
+    })
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        store = _mk_store(d, _FakeLLM(extract=body))
+        try:
+            store.add_turn("周末一起去江边骑车吧", "好呀，我们一起去")
+            item = next((m for m in store.memories
+                         if m["text"] == "我们一起去了江边骑车"), None)
+            eq(item is not None, True, "模型给的 episode 应被写入")
+            eq(item["kind"], KIND_EPISODE, "写入 kind 是 episode")
+            eq(item["actor"], "shared", "写入 actor 是 shared")
+            eq(item["significance"], 88, "写入 significance")
+        finally:
+            store.db.close()
+
+
+def test_episode_future_and_fact_dedup():
+    """未来约定不算共同经历；同一件事不要 facts + episode 双写。"""
+    import tempfile
+
+    future = json.dumps({
+        "facts": [{"text": "用户和沈知夏约定周末一起去江边骑车", "scene": "约骑"}],
+        "world": [], "constraints": [], "self": [], "slots": [], "drop": [],
+        "episode": [{"text": "我们约定周末一起去江边骑车", "scene": "约骑",
+                     "significance": 50}],
+    })
+    duplicate = json.dumps({
+        "facts": [{"text": "用户和沈知夏今天一起去了医院", "scene": "医院"}],
+        "world": [], "constraints": [], "self": [], "slots": [], "drop": [],
+        "episode": [{"text": "我们一起去医院", "scene": "医院",
+                     "significance": 60}],
+    })
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        store = _mk_store(d, _FakeLLM(extract=future))
+        try:
+            facts, _w, _c, _d, _s, _sl = store._extract(
+                "周末我们一起去江边骑车吧", "好呀，我们一起去")
+            eq(store._episodes, [], "未来约定要被过滤出 episode")
+            eq(len(facts), 1, "约定仍保留在 facts")
+        finally:
+            store.db.close()
+
+        os.makedirs(os.path.join(d, "dedup"))
+        store2 = _mk_store(os.path.join(d, "dedup"), _FakeLLM(extract=duplicate))
+        try:
+            facts, _w, _c, _d, _s, _sl = store2._extract(
+                "今天你陪我去了医院", "不客气，我陪着你")
+            eq(len(store2._episodes), 1, "已发生的共同经历保留")
+            eq(facts, [], "同一件事不要再写进 facts")
+        finally:
+            store2.db.close()
+
+
+def test_episode_scene_reuse_gets_fresh_label():
+    """模型把电影也标成「约骑」时，sample 对不上要换新 scene。"""
+    import tempfile
+    import time
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        store = _mk_store(d, _FakeLLM())
+        try:
+            store._scene_groups["约骑"] = {
+                "group": "scene:约骑:1", "ts": time.time(),
+                "sample": "用户和我约定周末一起去江边骑车",
+            }
+            eq(store._resolve_scene("约骑", "我们第一次一起看电影"), "看电影",
+               "不相关的电影不能复用约骑")
+            eq(store._resolve_scene("约骑", "我们周末一起去江边骑车了"), "约骑",
+               "相同事件可以复用约骑")
+        finally:
+            store.db.close()
+
+
+def test_episode_cap_and_protection():
+    """episode 不参与普通淘汰，但有自己的上限；超出时归档低 significance。"""
+    import tempfile
+
+    from app.models.memory import KIND_EPISODE
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        store = _mk_store(d, _FakeLLM(), max_memories=0, max_episodes=2)
+        try:
+            for i, sig in enumerate((10, 50, 90)):
+                text = f"共同经历{i}"
+                store._add_memories(
+                    [text], KIND_EPISODE, actor="shared",
+                    metadata={text: {"scene": f"场景{i}", "significance": sig}})
+            store._prune()
+            episodes = [m for m in store.memories if m["kind"] == KIND_EPISODE]
+            eq(len(episodes), 2, f"episode 上限 2：{episodes}")
+            eq({m["significance"] for m in episodes}, {50, 90},
+               f"留下 significance 更高的：{episodes}")
+            eq(any("共同经历0" in str(m.get("text")) for m in store.archived), True,
+               f"低 significance 的要归档：{store.archived}")
+            top = store.episodes(limit=1)
+            eq(len(top), 1, "top-N 查询")
+            eq(top[0]["significance"], 90, "按 significance 排序")
+        finally:
+            store.db.close()
+
+        protected_dir = os.path.join(d, "protected")
+        os.makedirs(protected_dir)
+        protected = _mk_store(protected_dir, _FakeLLM(), max_memories=1, max_episodes=0)
+        try:
+            for i, sig in enumerate((10, 20, 30)):
+                text = f"受保护经历{i}"
+                protected._add_memories(
+                    [text], KIND_EPISODE, actor="shared",
+                    metadata={text: {"significance": sig}})
+            protected._prune()
+            eq(len([m for m in protected.memories if m["kind"] == KIND_EPISODE]), 3,
+               "普通容量淘汰不能删 episode")
+        finally:
+            protected.db.close()
+
+
+def test_her_name_subject_is_reassigned_to_assistant():
+    """facts 里以她的名字开头的条目要改标 assistant，不能算用户事实。"""
+    import tempfile
+
+    from app.models.memory_write import _resolve_actor
+
+    eq(_resolve_actor("沈知夏今天在家看了一下午剧", "user", "沈知夏"), "assistant",
+       "她的名字开头要改标")
+    eq(_resolve_actor("用户今天在家看了一下午剧", "user", "沈知夏"), "user",
+       "用户主语不能改标")
+    eq(_resolve_actor("沈知夏今天在家看了一下午剧", "shared", "沈知夏"), "shared",
+       "shared 不能改标")
+
+    body = json.dumps({
+        "facts": [{"text": "沈知夏今天在家看了一下午剧", "scene": "追剧"}],
+        "world": [], "constraints": [], "self": [], "slots": [],
+        "drop": [], "episode": [],
+    })
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        store = _mk_store(d, _FakeLLM(extract=body), her_name="沈知夏")
+        try:
+            store.add_turn("你今天在家干嘛", "我在家看了一下午剧")
+            item = next(m for m in store.memories if m["text"].startswith("沈知夏"))
+            eq(item["actor"], "assistant", f"入库视角要是她：{item}")
+            eq("actor_reassigned" in store.events_stats(), True, "改写要留痕")
         finally:
             store.db.close()
 

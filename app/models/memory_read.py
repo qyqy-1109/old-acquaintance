@@ -70,7 +70,7 @@ def _when_label(ts, now: dt.datetime | None = None) -> str:
 # `from app.models.memory import KIND_WORLD` 这类既有写法完全不受影响。
 from app.models.memory_defs import (          # noqa: F401
     EMBED_MAX_CHARS, KIND_FACT, KIND_TURN, KIND_WORLD,
-    KIND_CONSTRAINT, PROTECTED_KINDS, EXPLICIT_MARKERS, EXPLICIT_EMPTY,
+    KIND_CONSTRAINT, KIND_EPISODE, PROTECTED_KINDS, EXPLICIT_MARKERS, EXPLICIT_EMPTY,
     RECONCILE_PROMPT, EXTRACT_PROMPT, WORLD_FULL_REVIEW, WORLD_CHECK_PROMPT,
     WORLD_CHECK_BATCH_PROMPT, STATE_CHANGE, GONE_WORDS, SELF_WORDS,
     SUPERSEDE_PROMPT, COMPENSATE_PROMPT, SUMMARIZE_PROMPT, DEFAULT_CFG,
@@ -450,6 +450,16 @@ class RecallMixin:
             if m.get("id"):
                 self._dirty_hits.add(m["id"])
 
+    def episodes(self, limit: int | None = None) -> list[dict]:
+        """高 significance 的共同经历；按重要度、时间降序，最多返回 limit 条。"""
+        cap = int(limit if limit is not None else self.cfg["episode_top_n"])
+        with self._lock:
+            rows = [dict(m) for m in self.memories
+                    if m.get("kind") == KIND_EPISODE and not m.get("archived_at")]
+        rows.sort(key=lambda m: (int(m.get("significance") or 0),
+                                 float(m.get("ts") or 0)), reverse=True)
+        return rows[:max(0, cap)]
+
     def build_messages(self, system_prompt: str, query: str,
                        window: int | None = None,
                        top_k: int | None = None) -> tuple[list[dict], list[dict]]:
@@ -457,7 +467,8 @@ class RecallMixin:
 
         system（时间/天气/情绪/状态槽位/人设/画像）→ 硬性约束 → 已解除的旧禁忌
         → 此刻的分寸 → 反馈学来的说话偏好 → 今天说好的事（**含明天/后天的约定**）
-        → 共同的世界（召回）→ 想起来的事（召回）→ 更早之前（摘要）→ 滑动窗口 → 当前问题
+        → 今天说好的事 → 共同经历（常驻）→ 共同的世界（召回）→ 想起来的事（召回）
+        → 更早之前（摘要）→ 滑动窗口 → 当前问题
 
         前六块**不参与召回、无条件在场**，因为它们与当前这句话常常零字面重叠
         （「早上好」和「9月23日约好一起溜猫」没有任何共同词）；只有后三块是语义召回。
@@ -541,6 +552,16 @@ class RecallMixin:
                 "【今天说好的事】下面这些是对方跟你约好、日子已经定了的事。"
                 "今天的可以在该动身时提醒；**还没到的那几条只是背景**——"
                 "对方没提起就别主动催，更不要把它的时间说错：\n" + "\n".join(lines)})
+
+        # 共同经历：高 significance 的 top-N 常驻，不依赖「这句话和它有没有字面重叠」。
+        # 和 facts 分开：这是「我们俩一起发生的事」，不是用户单方事实，也不是她的自述。
+        episodes = self.episodes()
+        if episodes:
+            messages.append({"role": "system", "content":
+                "【你们一起经历过的事】下面是你们真实一起经历过的事，作为背景。"
+                "对方提到相关话题时可以自然接上；不要主动逐条汇报，"
+                "也不要在连续多轮里反复提同一件事：\n"
+                + self._bullets([m["text"] for m in episodes])})
 
         vec = self._query_vec(query)
         if vec is None:

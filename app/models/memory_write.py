@@ -34,7 +34,7 @@ log = get("memory")
 # `from app.models.memory import KIND_WORLD` 这类既有写法完全不受影响。
 from app.models.memory_defs import (          # noqa: F401
     EMBED_MAX_CHARS, KIND_FACT, KIND_TURN, KIND_WORLD,
-    KIND_CONSTRAINT, PROTECTED_KINDS, EXPLICIT_MARKERS, EXPLICIT_EMPTY,
+    KIND_CONSTRAINT, KIND_EPISODE, PROTECTED_KINDS, EXPLICIT_MARKERS, EXPLICIT_EMPTY,
     RECONCILE_PROMPT, EXTRACT_PROMPT, WORLD_FULL_REVIEW, WORLD_CHECK_PROMPT,
     WORLD_CHECK_BATCH_PROMPT, STATE_CHANGE, GONE_WORDS, SELF_WORDS,
     CONSTRAINT_UPDATE_HINT,
@@ -47,12 +47,11 @@ from app.models.memory_defs import (          # noqa: F401
 # 入库时就被无条件标成 actor="user"——真实库里已经有这样的行（清点时在
 # memory.db 读到 `actor='user'` 而文本是「助手喜欢看散文和生活随笔…」）。
 # 而 `facts` 正是喂给画像提炼的原料，标错就是往「他是谁」里塞她的属性。
-# 守得窄是刻意的：只认句子**以「助手」开头**的那一类。为什么不连「她」一起收——
+# 守得窄是刻意的：只认句子**以「助手」或她的名字开头**的那一类。为什么不连「她」一起收——
 # 「她」在这个系统里还指用户提到的第三方（「她是我妹妹」），一个字就把用户的事
 # 翻成她的经历，比漏判更糟（漏判只是维持现状，还留着 actor_reassigned 事件可回溯）。
-# 已知边界（按字面判主语，不做语义猜测）：「沈知夏今天提醒了用户」这类同义写法不会改写；
-# 反过来「助手感受…」这种把"感受"当词首的怪句会被算进来。两者都只是标错视角，
-# 不改文本、也不影响除时间轴与画像原料之外的通道，所以按"宁可漏、别乱猜"取舍。
+# 已知边界（按字面判主语，不做语义猜测）：一句话如果先写「用户和沈知夏……」，
+# 不会被当成她单方经历；反过来「助手感受…」这种把"感受"当词首的怪句会被算进来。
 _HER_SUBJECT = re.compile(r"^\s*助手(?:\s*(?:今天|昨天|明天|也|又|会|就|已|还|不|没|很))?\s*\S")
 # 同一个 scene 标签多久没出现就重新开一组（防止"早饭"把几个月串成一件事）
 SCENE_TTL_DAYS = 7
@@ -94,9 +93,12 @@ def _split_scene_items(items: list) -> tuple[list[str], dict[str, str]]:
     return texts, mapping
 
 
-def _looks_like_her_own(text: str) -> bool:
-    """以「助手…」开头的条目算她的视角（见上面那段理由）。"""
-    return bool(_HER_SUBJECT.match(text or ""))
+def _looks_like_her_own(text: str, her_name: str = "") -> bool:
+    """以「助手…」或她的名字开头的条目算她的视角。"""
+    if _HER_SUBJECT.match(text or ""):
+        return True
+    name = str(her_name or "").strip()
+    return bool(name and re.match(rf"^\s*{re.escape(name)}", str(text or "")))
 
 
 # 纯确认/承诺：短、没有事件信息。她回「好，我记住了」不是经历；回「好，我刚打球回来」是。
@@ -116,9 +118,67 @@ def _is_acknowledgement(text: str) -> bool:
                 and not _EVENT_HINT.search(normalized))
 
 
-def _resolve_actor(text: str, actor: str) -> str:
+_FUTURE_PLAN = re.compile(
+    r"(约定|说好|计划|打算|准备|下次|改天|以后|将来|明天|后天|周末要|周末去)")
+_EVENT_NORM = re.compile(r"[\s，,。.!！？?、；;：:（）()「」『』\"'《》]+")
+
+
+def _looks_like_future_shared(text: str) -> bool:
+    """「约定/周末一起去」是计划，不是已经发生的共同经历。"""
+    return bool(_FUTURE_PLAN.search(_EVENT_NORM.sub("", str(text or ""))))
+
+
+def _event_overlap(fact: str, episode: str) -> float:
+    """用中文字符二元组粗判两条是否在说同一件事。
+
+    用「包含度」而不是 Jaccard：episode 往往比 fact 短，
+    「我们一起去医院」应被较长的 fact 覆盖，不能因为长度差被 Jaccard 稀释。
+    """
+    def grams(text: str) -> set[str]:
+        s = _EVENT_NORM.sub("", str(text or ""))
+        return {s[i:i + 2] for i in range(max(0, len(s) - 1))}
+    a, b = grams(fact), grams(episode)
+    if not a or not b:
+        return 0.0
+    common = len(a & b)
+    return max(common / len(a), common / len(b))
+
+
+def _common_run(a: str, b: str) -> int:
+    """最长公共连续片段（去掉标点/空白后）；用于识别「第几次/纪念日」类重复。"""
+    x, y = _EVENT_NORM.sub("", str(a or "")), _EVENT_NORM.sub("", str(b or ""))
+    if not x or not y:
+        return 0
+    best = 0
+    prev = [0] * (len(y) + 1)
+    for chx in x:
+        cur = [0] * (len(y) + 1)
+        for j, chy in enumerate(y, 1):
+            if chx == chy:
+                cur[j] = prev[j - 1] + 1
+                best = max(best, cur[j])
+        prev = cur
+    return best
+
+
+def _fresh_scene(text: str) -> str:
+    """模型复用了不相关 scene 时的确定性兜底标签。"""
+    s = _EVENT_NORM.sub("", str(text or ""))
+    for key, label in (("医院", "医院"), ("电影", "看电影"), ("演唱会", "演唱会"),
+                       ("做饭", "做饭"), ("骑车", "骑车"), ("江边", "江边"),
+                       ("海边", "海边"), ("一周年", "纪念日"), ("周年", "纪念日")):
+        if key in s:
+            return label
+    for prefix in ("用户和沈知夏", "用户和我", "我们一起", "我们", "用户", "我"):
+        if s.startswith(prefix):
+            s = s[len(prefix):]
+            break
+    return s[:6] or "共同经历"
+
+
+def _resolve_actor(text: str, actor: str, her_name: str = "") -> str:
     """入库前定这条记忆的视角：默认用调用方给的，主语是她的就翻成 assistant。"""
-    if actor == "user" and _looks_like_her_own(text):
+    if actor == "user" and _looks_like_her_own(text, her_name):
         return "assistant"
     return actor
 
@@ -270,8 +330,15 @@ class WriteMixin:
         # `facts` 现在是 `[{"text","event_group"}]`（见 `_extract`）：这里拆成
         # 文本列表（给 embedding/写入用）与"文本→组号"（给折叠用）。
         facts, fact_groups = _split_scene_items(facts)
+        episodes = list(getattr(self, "_episodes", []) or [])
+        episode_texts = [item["text"] for item in episodes]
+        episode_meta = {item["text"]: {"scene": item.get("scene"),
+                                       "significance": item.get("significance")}
+                        for item in episodes}
         groups = [(facts, KIND_FACT, "user"), (worlds, KIND_WORLD, "user"),
-                  (cons, KIND_CONSTRAINT, "user"), (selfs, KIND_FACT, "assistant")]
+                  (cons, KIND_CONSTRAINT, "user"),
+                  (episode_texts, KIND_EPISODE, "shared"),
+                  (selfs, KIND_FACT, "assistant")]
         flat = [t.strip() for texts_, _, _ in groups for t in texts_ if t and t.strip()]
         all_vecs = self._embed(flat) if flat else []
         if flat and (all_vecs is None or len(all_vecs) != len(flat)):
@@ -313,6 +380,9 @@ class WriteMixin:
         # 这是「她是个有历史的人」的地基——没有自己的过去，人设就只是一份说话规范。
         s_added, _ = self._add_memories(selfs, KIND_FACT, actor="assistant",
                                         vecs=_take(selfs))
+        e_added, _ = self._add_memories(
+            episode_texts, KIND_EPISODE, actor="shared",
+            vecs=_take(episode_texts), metadata=episode_meta)
         # 状态槽位：覆盖式更新「现在是什么样」。和事件记忆分工——
         # 事件进时间轴，状态进槽位常驻，她不再靠召回碰运气知道年糕在哪。
         slot_n = self.upsert_slots(slots)
@@ -392,6 +462,8 @@ class WriteMixin:
         parts = [explicit_note, self._note(len(added), dup, len(w_added))]
         if c_added:
             parts.append(f"约束 +{len(c_added)} 条")
+        if e_added:
+            parts.append(f"共同经历 +{len(e_added)} 条")
         if slot_n:
             parts.append(f"状态更新 {slot_n} 条")
         if dropped:
@@ -399,20 +471,21 @@ class WriteMixin:
         if kept:
             parts.append(f"捡回被连坐的 {len(kept)} 条")
         new_count = (len(added) + len(w_added) + len(c_added) + len(s_added)
-                     + slot_n + dropped + len(kept))
+                     + len(e_added) + slot_n + dropped + len(kept))
         reason = ("written" if new_count else
                   "too_short" if len(str(user).strip()) < 6 else
                   "duplicate" if dup else "no_fact")
         if new_count:
             self._write_state(
                 "ok", f"事实 {len(added)} / 世界书 {len(w_added)} / 约束 {len(c_added)}"
-                      f" / 状态 {slot_n} / 作废 {dropped} / 捡回 {len(kept)}",
+                      f" / 共同经历 {len(e_added)} / 状态 {slot_n}"
+                      f" / 作废 {dropped} / 捡回 {len(kept)}",
                 reason=reason)
         else:
             self._write_state("empty", "本轮无新记忆", reason=reason)
         # 一轮的完整账：观测「提炼产出多少、作废多少、补偿捡回多少」全靠它
         self.event("turn", facts=len(added), world=len(w_added), cons=len(c_added),
-                   selfs=len(s_added), slots=slot_n, dup=dup,
+                   selfs=len(s_added), episodes=len(e_added), slots=slot_n, dup=dup,
                    dropped=dropped, kept=len(kept),
                    # 本轮成本：llm = 模型步骤数，embed = embedding 往返次数。
                    # 这两个数就是「要不要上作业队列」的判据（T3 第 4 步）。
@@ -449,6 +522,7 @@ class WriteMixin:
           只给相关的几条，不是全量，省 token 也少干扰。
         """
         self._continuity_updates = []
+        self._episodes = []
         self._continuity_input_user = str(user or "")[:1000]
         # 世界书和约束一起给模型看：两者都是「长期设定」，模型判断是否重复时要看到全部
         existing = self.world_texts() + self.constraints()
@@ -553,7 +627,7 @@ class WriteMixin:
                 text, scene = str(item or "").strip(), ""
             if not text:
                 continue
-            facts.append({"text": text, "event_group": self._group_for(scene)})
+            facts.append({"text": text, "event_group": self._group_for(scene, text)})
         worlds = strings(data, "world", "lore", "background")[:cap]
         cons = strings(data, "constraints", "constraint", "rules")[:cap]
         # 她自己的经历：只认第一人称（「我…」）的条目，防模型把用户的事混进来；
@@ -565,6 +639,42 @@ class WriteMixin:
                             if t.startswith("我") and _is_acknowledgement(t))
         if filtered_acks:
             self.event("self_ack_filtered", n=filtered_acks)
+        # 共同经历：只认对象格式，文本必须能独立看懂；significance 夹在 0-100。
+        episodes: list[dict] = []
+        for item in (data.get("episode") or data.get("episodes") or [])[:cap]:
+            if isinstance(item, dict):
+                text = str(item.get("text") or "").strip()
+                scene = str(item.get("scene") or "").strip()
+                try:
+                    significance = int(item.get("significance") or 50)
+                except (TypeError, ValueError):
+                    significance = 50
+            else:
+                text, scene, significance = str(item or "").strip(), "", 50
+            if not text:
+                continue
+            episodes.append({
+                "text": text,
+                "scene": scene,
+                "significance": max(0, min(100, significance)),
+            })
+        future_episodes = [e for e in episodes if _looks_like_future_shared(e["text"])]
+        if future_episodes:
+            # 未来约定不是共同经历，facts/upcoming 已经负责它。
+            episodes = [e for e in episodes if e not in future_episodes]
+            self.event("episode_future_filtered", n=len(future_episodes))
+        for episode in episodes:
+            episode["scene"] = self._resolve_scene(
+                episode.get("scene", ""), episode["text"])
+        if episodes and facts:
+            before = len(facts)
+            facts = [f for f in facts
+                     if not any(_event_overlap(f["text"], e["text"]) >= 0.45
+                                or _common_run(f["text"], e["text"]) >= 3
+                                for e in episodes)]
+            if len(facts) != before:
+                self.event("episode_fact_deduped", n=before - len(facts))
+        self._episodes = episodes
         # 状态槽位：三键齐全才收，防残缺对象污染槽位表
         slots = []
         her_name = str(self.cfg.get("her_name") or "她")
@@ -589,7 +699,20 @@ class WriteMixin:
                  if t in known]
         return facts, worlds, cons, drops, selfs, slots
 
-    def _group_for(self, scene: str) -> str:
+    def _scene_label(self, scene: str, text: str = "") -> str:
+        """归一 scene；如果已有同名场景但 sample 对不上，换一个兜底标签。"""
+        s = _norm_scene(scene)
+        if not s:
+            return ""
+        got = self._scene_groups.get(s)
+        if got and text and got.get("sample"):
+            sample = str(got["sample"])
+            if (_event_overlap(text, sample) < 0.2
+                    and _common_run(text, sample) < 3):
+                s = _fresh_scene(text)
+        return s
+
+    def _group_for(self, scene: str, text: str = "") -> str:
         """scene 标签 → 事件组号（`T85` 第 2 步）。空标签返回空串（调用方退回"同一轮"）。
 
         三条规矩：
@@ -597,7 +720,11 @@ class WriteMixin:
         · 场景之间绝不共号；
         · **超过 `SCENE_TTL_DAYS` 天没再出现的场景，重新开一组**——否则"早饭"这个标签
           会把三个月里每天的早饭串成一件事，那比不合并更糟。
+        · 模型把「电影」也标成「约骑」时，sample 与当前文本对不上就换一个兜底标签。
         """
+        # facts 的 scene 是模型自己给的标签，保持原有归组语义；
+        # 只有 episode 走 _resolve_scene 做复用校验，避免把「同一场景的不同细节」
+        # 误拆成多个 scene。
         s = _norm_scene(scene)
         if not s:
             return ""
@@ -605,10 +732,19 @@ class WriteMixin:
         got = self._scene_groups.get(s)
         if got and now - float(got.get("ts") or 0) <= SCENE_TTL_DAYS * 86400:
             got["ts"] = now
+            if text and not got.get("sample"):
+                got["sample"] = text
             return got["group"]
         group = f"scene:{s}:{int(now)}"
-        self._scene_groups[s] = {"group": group, "ts": now}
+        self._scene_groups[s] = {"group": group, "ts": now, "sample": text}
         return group
+
+    def _resolve_scene(self, scene: str, text: str) -> str:
+        """给 episode 用：返回修正后的 scene，并把它登记进场景组。"""
+        s = self._scene_label(scene, text)
+        if s:
+            self._group_for(s, text)
+        return s
 
     def _park_pending(self, texts: list[str], kind: str,
                       explicit: bool = False, actor: str = "user") -> None:
@@ -642,7 +778,8 @@ class WriteMixin:
     def _add_memories(self, texts: list[str], kind: str,
                       explicit: bool = False, actor: str = "user",
                       vecs: list | None = None,
-                      event_groups: dict | None = None) -> tuple[list[str], int]:
+                      event_groups: dict | None = None,
+                      metadata: dict[str, dict] | None = None) -> tuple[list[str], int]:
         """批量写入一批记忆。返回 (真正新增的文本, 判定重复的数量)。
 
         explicit=True 表示这是对方明说「记住」的内容：不参与容量淘汰。
@@ -650,6 +787,7 @@ class WriteMixin:
         assistant = 她自己的经历（时间轴和「她是有历史的人」的地基）。
         vecs 可选：调用方已经算好向量时传进来——一轮里多个 kind 可以**一次**
         批量 embedding 再分发（见 add_turn），不传就自己算。
+        metadata 可选：{文本: {scene, significance}}，目前用于 episode。
         """
         texts = [t.strip() for t in texts if t and t.strip()]
         if not texts:
@@ -755,15 +893,19 @@ class WriteMixin:
             # 提炼器已经把「明天」换算成绝对日期，这里只是把结果钉住，
             # 不增加任何模型调用。解析不出（吃了一碗饭）就是 None，不硬造。
             _ed = clock.find_date(text, dt.datetime.fromtimestamp(now))
-            _actor = _resolve_actor(text, actor)
+            _actor = _resolve_actor(text, actor,
+                                    str(self.cfg.get("her_name") or ""))
             if _actor != actor:
                 # 改写要留痕：静默改写会让人以为"模型标对了"，下次清点又当成新发现。
                 log.warning("[视角守卫] facts 里出现了她的经历，已改标 actor=%s：%s",
                             _actor, text[:36])
                 self.event("actor_reassigned", text=text[:60], was=actor, now=_actor)
+            meta = (metadata or {}).get(text) or {}
             entry = {"text": text, "kind": kind, "ts": now,
                      "session": self.session, "hits": 0, "last_hit": 0,
                      "actor": _actor,
+                     "scene": meta.get("scene"),
+                     "significance": meta.get("significance"),
                      # 事件组（`T85` 第 2 步）：同一次互动的条目共享一个组号，
                      # 时间轴/统计按它折叠。没给 scene 的条目退回"同一轮"（用本轮 ts）。
                      "event_group": str((event_groups or {}).get(text)

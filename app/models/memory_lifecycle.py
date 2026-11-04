@@ -32,7 +32,7 @@ log = get("memory")
 # `from app.models.memory import KIND_WORLD` 这类既有写法完全不受影响。
 from app.models.memory_defs import (          # noqa: F401
     EMBED_MAX_CHARS, KIND_FACT, KIND_TURN, KIND_WORLD,
-    KIND_CONSTRAINT, PROTECTED_KINDS, EXPLICIT_MARKERS, EXPLICIT_EMPTY,
+    KIND_CONSTRAINT, KIND_EPISODE, PROTECTED_KINDS, EXPLICIT_MARKERS, EXPLICIT_EMPTY,
     RECONCILE_PROMPT, EXTRACT_PROMPT, WORLD_FULL_REVIEW, WORLD_CHECK_PROMPT,
     WORLD_CHECK_BATCH_PROMPT, STATE_CHANGE, GONE_WORDS, SELF_WORDS,
     SUPERSEDE_PROMPT, COMPENSATE_PROMPT, SUMMARIZE_PROMPT, DEFAULT_CFG,
@@ -54,36 +54,46 @@ class ForgetMixin:
 
     def _prune(self) -> None:
         limit = int(self.cfg["max_memories"] or 0)
-        if not limit:
+        episode_limit = int(self.cfg.get("max_episodes") or 0)
+        if not limit and not episode_limit:
             return
         # 候选的计算与实际删除必须在同一视界内：否则并发的写入/删除会让
         # 「算出来的下标」落到已经不是那条的记忆上。
         with self._lock:
-            if len(self.memories) <= limit:
-                return
-            now = time.time()
-            ranked = sorted(
-                (self._weight(m, now), i) for i, m in enumerate(self.memories)
-                # 世界书、约束不参与淘汰；对方明说「记住」的那些也不淘汰
-                if m.get("kind") not in PROTECTED_KINDS and not m.get("explicit")
-            )
-            # 「超限多少条」不等于「能删多少条」：候选只是活跃集的一个子集，
-            # 保护类（世界书/约束/明说记住的）一条都不能动。候选够时两者相等；
-            # 候选不够时**上限这一轮本来就达不成**——那就必须说出来。
-            # 否则 max_memories 会静默失效：每轮都删、永远删不够、一句日志都没有。
-            over = len(self.memories) - limit
-            victims = [i for _, i in ranked[:over]]
-            if len(victims) < over:
-                log.warning(
-                    "记忆超限 %d 条，但可淘汰的只有 %d 条：%d 条世界书/约束/显式记忆"
-                    "不参与淘汰，上限 %d 这次达不成（可调大 max_memories 或清理这几类）",
-                    over, len(victims), len(self.memories) - len(ranked), limit)
-                self.event("prune_blocked", over=over, victims=len(victims),
-                           protected=len(self.memories) - len(ranked), limit=limit)
-            # 容量淘汰是**物理删**：这里删的是"又旧又没被想起过"的冷记忆，
-            # 不是"被推翻"的条目——后者才走归档（drop_memories 默认 archive=True）。
-            # 显式写出来，是因为 `_drop` 的签名默认 False，读代码的人容易以为会留档（T67-④）。
-            self._drop(victims, archive=False)
+            if limit and len(self.memories) > limit:
+                now = time.time()
+                ranked = sorted(
+                    (self._weight(m, now), i) for i, m in enumerate(self.memories)
+                    # 世界书、约束、共同经历不参与普通淘汰
+                    if m.get("kind") not in PROTECTED_KINDS and not m.get("explicit")
+                )
+                # 「超限多少条」不等于「能删多少条」：候选只是活跃集的一个子集，
+                # 保护类一条都不能动。候选不够时**上限这一轮本来就达不成**——必须说出来。
+                over = len(self.memories) - limit
+                victims = [i for _, i in ranked[:over]]
+                if len(victims) < over:
+                    log.warning(
+                        "记忆超限 %d 条，但可淘汰的只有 %d 条：%d 条世界书/约束/共同经历/"
+                        "显式记忆不参与淘汰，上限 %d 这次达不成（可调大 max_memories）",
+                        over, len(victims), len(self.memories) - len(ranked), limit)
+                    self.event("prune_blocked", over=over, victims=len(victims),
+                               protected=len(self.memories) - len(ranked), limit=limit)
+                # 普通容量淘汰是物理删；被推翻的条目才走归档。
+                self._drop(victims, archive=False)
+
+            if episode_limit:
+                episodes = [(i, m) for i, m in enumerate(self.memories)
+                            if m.get("kind") == KIND_EPISODE]
+                if len(episodes) > episode_limit:
+                    # episode 有独立上限：超了先归档 significance 最低、最老的。
+                    # 不用普通淘汰，因为它被 PROTECTED_KINDS 整体保护。
+                    victims = [i for i, _ in sorted(
+                        episodes,
+                        key=lambda pair: (int(pair[1].get("significance") or 0),
+                                          float(pair[1].get("ts") or 0)))[
+                        :len(episodes) - episode_limit]]
+                    self._drop(victims, archive=True, reason="episode_cap")
+                    self.event("episode_pruned", n=len(victims), limit=episode_limit)
 
     def _drop(self, indices: list[int], archive: bool = False,
               reason: str = "") -> None:
