@@ -243,6 +243,7 @@ class ChatService:
         uid = (user_id or "").strip()
         self.user_id = uid
         self.data_dir = config.user_data_dir(uid) if uid else config.DATA_DIR
+        self._started_at = time.time()
 
         def _p(name: str) -> str:
             return os.path.join(self.data_dir, name)
@@ -2521,6 +2522,55 @@ class ChatService:
             log.warning("主动说话异常（跳过这次）：%s: %s", type(exc).__name__, exc)
             return ""
 
+    def _drop_pending_already_in_history(self, items: list[dict],
+                                         window: float = 10.0) -> list[dict]:
+        """去掉已经出现在当前会话历史里的待发消息。
+
+        主动消息生成时会同时写 `pending_say` 和会话历史（后者是为了下轮上下文
+        连贯）。如果用户先加载历史、之后前端才轮询 `/api/pending`，同一条话会
+        被显示两次——顶部一次、底部又一次，看起来像她重复提问。
+
+        只处理**早于本服务启动或已在队列超过 60 秒**的消息：刚生成的主动消息
+        还没被前端取走，不能抢在投递前把它吞掉；一秒前的同文本也要照常发。
+        """
+        if not items:
+            return items
+        now = time.time()
+        with self.store._lock:
+            history = list(self.store.sessions.get(self.store.session) or [])
+        kept: list[dict] = []
+        duplicated: list[dict] = []
+        for item in items:
+            text = str(item.get("text") or "").strip()
+            ts = float(item.get("ts") or 0)
+            old_enough = bool(ts) and (ts < self._started_at or now - ts > 60.0)
+            seen = False
+            if text and old_enough:
+                for msg in history:
+                    if msg.get("role") != "assistant":
+                        continue
+                    if str(msg.get("content") or "").strip() != text:
+                        continue
+                    mts = float(msg.get("ts") or 0)
+                    if mts and abs(mts - ts) <= window:
+                        seen = True
+                        break
+            (duplicated if seen else kept).append(item)
+        if duplicated:
+            ids = [int(item["id"]) for item in duplicated if item.get("id")]
+            try:
+                acked = self.speaker.ack_pending(ids)
+            except Exception as exc:
+                acked = 0
+                log.warning("确认历史里已出现的待发消息失败：%s: %s",
+                            type(exc).__name__, exc)
+            texts = [str(item.get("text") or "")[:40] for item in duplicated]
+            log.info("投递前去掉 %d 条已在历史里的主动消息（已确认 %d 条）：%s",
+                     len(duplicated), acked, " / ".join(texts))
+            self.store.event("pending_history_dedupe", ids=ids,
+                             acked=acked, texts=texts)
+        return kept
+
     def take_pending_say(self) -> list[dict]:
         """她说的话里**还没被确认收下**的那些（只读，不改状态，`#119`）。
 
@@ -2531,6 +2581,7 @@ class ChatService:
         try:
             items = self.speaker.drop_invalid_motives(self.speaker.pending_items())
             kept = self.speaker.drop_own_questions(items)
+            kept = self._drop_pending_already_in_history(kept)
             dropped = list(getattr(self.speaker, "last_delivery_drops", None) or [])
             if dropped:
                 # `#156`：投递口也过归属兜底——生成口那道护栏管不到队列里早先攒下的话

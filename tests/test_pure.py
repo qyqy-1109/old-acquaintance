@@ -2199,6 +2199,7 @@ def main() -> int:
                test_ownership_guard_catches_bare_question_mark,
                test_ownership_guard_does_not_kill_his_side_nouns,
                test_dropped_own_question_is_not_acked_immediately,
+               test_pending_message_already_in_history_is_not_delivered_twice,
                test_life_and_speech_writes_share_the_store_lock,
                test_dedup_and_world_checks_read_vectors_under_the_lock,
                test_clear_session_does_not_resurrect_old_messages,
@@ -7848,6 +7849,83 @@ def test_dropped_own_question_is_not_acked_immediately():
             eq(len(sp.last_delivery_drops), 1, f"要留痕：{sp.last_delivery_drops}")
         finally:
             store.db.close()
+
+
+def test_pending_message_already_in_history_is_not_delivered_twice():
+    """离线期间生成的主动消息同时进历史和待发队列；上线后不能重复显示。
+
+    真机现场（2026-11-04 20:48）：17:32 的「你晚上吃了吗」先随历史显示，
+    20:48 轮询 `/api/pending` 又投递同一条，看起来像她答完又问了一遍。
+    """
+    from app.services.chat_service import ChatService
+
+    saved = {k: getattr(config, k) for k in ("DATA_DIR", "API_KEY", "CHAT_API_KEY",
+                                            "EMBED_API_KEY", "AMAP_KEY", "AMAP_CITY",
+                                            "CHECK_ON_START")
+             if hasattr(config, k)}
+    config.DATA_DIR = tempfile.mkdtemp()
+    config.API_KEY = config.CHAT_API_KEY = config.EMBED_API_KEY = "test-key"
+    config.AMAP_KEY = config.AMAP_CITY = ""
+    config.CHECK_ON_START = False
+    svc = None
+    try:
+        svc = ChatService()
+        now = dt.datetime.now().timestamp()
+        text = "你晚上吃了吗"
+        old_ts = now - 3 * 3600
+        with svc.store._lock:
+            svc.store.sessions.setdefault(svc.store.session, []).append(
+                {"role": "assistant", "content": text, "ts": old_ts})
+        with svc.store._lock, svc.store.db:
+            cur = svc.store.db.execute(
+                "INSERT INTO pending_say(ts,text,her_name) VALUES(?,?,?)",
+                (old_ts, text, "沈知夏"))
+            first = int(cur.lastrowid)
+        eq(svc.take_pending_say(), [], "历史里已经出现过的同一条消息不能再投递")
+        row = svc.store.db.execute(
+            "SELECT consumed_at FROM pending_say WHERE id=?", (first,)).fetchone()
+        eq(row is not None and row["consumed_at"] is not None, True,
+           "去重后要确认，否则下一轮还会发")
+        ev = svc.store.db.execute(
+            "SELECT payload FROM events WHERE kind='pending_history_dedupe' "
+            "ORDER BY id DESC LIMIT 1").fetchone()
+        eq(ev is not None, True, "去重要留痕（能看出挡了哪条）")
+
+        second = svc.speaker.enqueue("团子今天又趴窗台了")
+        kept = svc.take_pending_say()
+        eq([x["text"] for x in kept], ["团子今天又趴窗台了"], "没出现过的消息不能被误杀")
+        eq(svc.store.db.execute(
+            "SELECT consumed_at FROM pending_say WHERE id=?", (second,)).fetchone()["consumed_at"],
+           None, "正常投递的消息先不确认，等前端 ack")
+        eq(svc.ack_pending_say([second]), 1, "前端确认后才标记已读")
+
+        fresh = "刚生成的一句"
+        with svc.store._lock:
+            svc.store.sessions.setdefault(svc.store.session, []).append(
+                {"role": "assistant", "content": fresh, "ts": now})
+        third = svc.speaker.enqueue(fresh)
+        kept = svc.take_pending_say()
+        eq([x["text"] for x in kept], [fresh],
+           "刚生成的主动消息不能被历史去重抢在投递前吞掉")
+        eq(svc.ack_pending_say([third]), 1, "正常投递后按前端确认收尾")
+
+        old = now - 3600
+        older = now - 7200
+        with svc.store._lock:
+            svc.store.sessions.setdefault(svc.store.session, []).append(
+                {"role": "assistant", "content": "晚安", "ts": older})
+        with svc.store._lock, svc.store.db:
+            svc.store.db.execute(
+                "INSERT INTO pending_say(ts,text,her_name) VALUES(?,?,?)",
+                (old, "晚安", "沈知夏"))
+        kept = svc.take_pending_say()
+        eq([x["text"] for x in kept], ["晚安"],
+           "两小时前说过同样的话，不算这次的重复")
+    finally:
+        if svc is not None:
+            svc.close()
+        for k, v in saved.items():
+            setattr(config, k, v)
 
 
 def test_life_and_speech_writes_share_the_store_lock():
