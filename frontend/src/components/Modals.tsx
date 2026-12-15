@@ -321,6 +321,7 @@ export function SettingsModal({
   const archiveSessions = stateData?.sessions?.items || [];
   const currentSessionId = stateData?.sessions?.current || "";
   const [switchingArchiveId, setSwitchingArchiveId] = useState<string | null>(null);
+  const [confirmDeleteArchiveId, setConfirmDeleteArchiveId] = useState<string | null>(null);
 
   return (
     <ModalShell
@@ -648,21 +649,43 @@ export function SettingsModal({
                           </button>
                         )}
                         {!isCurrent && onDeleteArchiveSession && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={async () => {
-                              setSwitchingArchiveId(sess.id);
-                              try {
-                                await onDeleteArchiveSession(sess.id);
-                              } finally {
-                                setSwitchingArchiveId(null);
-                              }
-                            }}
-                            className="pressable rounded-full border border-lotus/30 bg-white px-2.5 py-1 text-[11px] text-lotus-deep hover:bg-lotus-soft disabled:opacity-50"
-                          >
-                            删除
-                          </button>
+                          confirmDeleteArchiveId === sess.id ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => setConfirmDeleteArchiveId(null)}
+                                className="pressable rounded-full border border-line bg-white px-2.5 py-1 text-[11px] text-muted hover:text-ink disabled:opacity-50"
+                              >
+                                算了
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setSwitchingArchiveId(sess.id);
+                                  try {
+                                    await onDeleteArchiveSession(sess.id);
+                                    setConfirmDeleteArchiveId(null);
+                                  } finally {
+                                    setSwitchingArchiveId(null);
+                                  }
+                                }}
+                                className="pressable rounded-full bg-lotus-deep px-2.5 py-1 text-[11px] font-medium text-white hover:brightness-105 disabled:opacity-50"
+                              >
+                                {busy ? "删除中…" : "确认删除"}
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => setConfirmDeleteArchiveId(sess.id)}
+                              className="pressable rounded-full border border-lotus/30 bg-white px-2.5 py-1 text-[11px] text-lotus-deep hover:bg-lotus-soft disabled:opacity-50"
+                            >
+                              删除
+                            </button>
+                          )
                         )}
                       </div>
                     </div>

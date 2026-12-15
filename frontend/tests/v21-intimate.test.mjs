@@ -3,6 +3,7 @@ import test from "node:test";
 import { ApiClient } from "../src/lib/api.ts";
 import {
   KERNEL_PRESETS,
+  LIMITS,
   TOOL_COPY,
   formatChatTimestamp,
   inferToolFromLabel,
@@ -79,13 +80,16 @@ test("KERNEL_PRESETS provides 4 complete AI girlfriend presets", () => {
     KERNEL_PRESETS.map(p => p.name),
     ["周念", "沈知微", "夏柠", "顾清晏"],
   );
+  assert.equal(LIMITS.kernelCore, 1000);
   for (const preset of KERNEL_PRESETS) {
     assert.ok(preset.call_user.length > 0);
     assert.ok(preset.user_call_me.length > 0);
     assert.ok(preset.core.length > 20);
+    assert.ok(preset.core.includes("成年"));
     assert.ok(preset.relationship.length > 10);
     assert.ok(preset.greeting.length > 5);
-    assert.ok(preset.principles.length >= 3);
+    assert.ok(preset.principles.length >= 4);
+    assert.ok(preset.principles.some(p => p.includes("成年人") && p.includes("边界")));
     assert.ok(preset.voice_samples.length >= 2);
   }
 });

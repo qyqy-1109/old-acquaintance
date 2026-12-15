@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import base64
+import inspect
 import json
 import os
 import shutil
@@ -39,6 +40,28 @@ from app.utils.bubbles import MARK
 router = APIRouter(prefix="/api", tags=["chat"])
 log = get("chat")
 _DEFAULT_ATTACH_PROMPT = "帮我看看这个附件"
+
+
+def _open_stream_turn(
+    service: object,
+    messages: list[dict],
+    *,
+    client_location: dict | None,
+    allowed_tools: set[str] | None,
+    session_id: str | None,
+):
+    stream_fn = getattr(service, "stream_turn")
+    stream_kw: dict[str, object] = {"client_location": client_location}
+    try:
+        params = inspect.signature(stream_fn).parameters
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    except (TypeError, ValueError):
+        params, has_var_kw = {}, True
+    if allowed_tools is not None and (has_var_kw or "allowed_tools" in params):
+        stream_kw["allowed_tools"] = allowed_tools
+    if session_id is not None and (has_var_kw or "session_id" in params):
+        stream_kw["session_id"] = session_id
+    return stream_fn(messages, **stream_kw)
 
 
 # ==================== 健康检查与用户管理 ====================
@@ -234,20 +257,13 @@ def chat_stream(body: ChatIn, request: Request) -> StreamingResponse:
             t_start = time.perf_counter()
             first_ms: int | None = None
             try:
-                stream_kw: dict[str, object] = {"client_location": loc}
-                if allowed_tools is not None:
-                    stream_kw["allowed_tools"] = allowed_tools
-                if sid is not None:
-                    try:
-                        import inspect as _inspect
-                        st_params = _inspect.signature(service.stream_turn).parameters
-                        if "session_id" in st_params or any(
-                            p.kind == _inspect.Parameter.VAR_KEYWORD for p in st_params.values()
-                        ):
-                            stream_kw["session_id"] = sid
-                    except (TypeError, ValueError):
-                        pass
-                stream_iter = service.stream_turn(messages, **stream_kw)
+                stream_iter = _open_stream_turn(
+                    service,
+                    messages,
+                    client_location=loc,
+                    allowed_tools=allowed_tools,
+                    session_id=sid,
+                )
                 for ev in stream_iter:
                     ev_type = ev.get("type")
                     if ev_type == "delta":

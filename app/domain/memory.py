@@ -153,13 +153,33 @@ class MemoryStore:
         self.session = self._ensure_default_session()
         self._load_vec_index()
 
+    def _persist_active_session(self, con, sid: str) -> None:
+        con.execute(
+            "INSERT INTO meta(key, value) VALUES('active_session', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (sid,),
+        )
+
     def _ensure_default_session(self) -> str:
         with self.db.tx() as con:
+            saved = con.execute(
+                "SELECT value FROM meta WHERE key='active_session'"
+            ).fetchone()
+            if saved and saved["value"]:
+                saved_sid = str(saved["value"]).strip()
+                exists = con.execute(
+                    "SELECT id FROM chat_sessions WHERE id=?", (saved_sid,)
+                ).fetchone()
+                if exists:
+                    return str(exists["id"])
+
             row = con.execute(
                 "SELECT id FROM chat_sessions ORDER BY updated_at DESC LIMIT 1"
             ).fetchone()
             if row:
-                return str(row["id"])
+                chosen = str(row["id"])
+                self._persist_active_session(con, chosen)
+                return chosen
             # 若 messages 里已有历史会话但 chat_sessions 为空，补建元数据
             msg_sess = con.execute(
                 "SELECT session, MIN(ts) AS c, MAX(ts) AS u FROM messages GROUP BY session ORDER BY u DESC"
@@ -173,13 +193,16 @@ class MemoryStore:
                         (sid, "默认对话" if sid == "default" else "对话",
                          float(item["c"] or time.time()), float(item["u"] or time.time())),
                     )
-                return str(msg_sess[0]["session"] or "default")
+                chosen = str(msg_sess[0]["session"] or "default")
+                self._persist_active_session(con, chosen)
+                return chosen
             now = time.time()
             sid = "default"
             con.execute(
                 "INSERT INTO chat_sessions(id, title, created_at, updated_at) VALUES(?, ?, ?, ?)",
                 (sid, "新对话", now, now),
             )
+            self._persist_active_session(con, sid)
             return sid
 
     def _load_vec_index(self) -> None:
@@ -221,15 +244,17 @@ class MemoryStore:
                 "INSERT INTO chat_sessions(id, title, created_at, updated_at) VALUES(?, ?, ?, ?)",
                 (sid, clean_title, now, now),
             )
+            self._persist_active_session(con, sid)
         self.session = sid
         return self.sessions()
 
     def select_session(self, session_id: str) -> dict:
         sid = str(session_id or "").strip()
-        with self.db.lock:
-            row = self.db.conn.execute("SELECT id FROM chat_sessions WHERE id=?", (sid,)).fetchone()
-        if not row:
-            raise KeyError("会话不存在")
+        with self.db.tx() as con:
+            row = con.execute("SELECT id FROM chat_sessions WHERE id=?", (sid,)).fetchone()
+            if not row:
+                raise KeyError("会话不存在")
+            self._persist_active_session(con, sid)
         self.session = sid
         return {**self.sessions(), "messages": self.session_messages(sid)}
 
@@ -253,6 +278,8 @@ class MemoryStore:
             con.execute("DELETE FROM messages WHERE session=?", (sid,))
             con.execute("DELETE FROM summaries WHERE session=?", (sid,))
             con.execute("DELETE FROM chat_sessions WHERE id=?", (sid,))
+            if self.session == sid:
+                con.execute("DELETE FROM meta WHERE key='active_session'")
         if self.session == sid:
             self.session = self._ensure_default_session()
         return {**self.sessions(), "messages": self.session_messages(self.session)}
