@@ -39,8 +39,17 @@ class WorldIn(BaseModel):
 
 class KernelIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=32)
-    core: str | None = Field(default=None, max_length=800)
+    call_user: str | None = Field(default=None, max_length=24)
+    user_call_me: str | None = Field(default=None, max_length=24)
+    core: str | None = Field(default=None, max_length=1000)
+    relationship: str | None = Field(default=None, max_length=400)
     principles: list[str] | None = Field(default=None, max_length=5)
+    voice_samples: list[dict[str, str]] | None = Field(default=None, max_length=4)
+    greeting: str | None = Field(default=None, max_length=200)
+
+
+class KernelParseIn(BaseModel):
+    raw_text: str = Field(..., min_length=1, max_length=12000)
 
 
 class LoopIn(BaseModel):

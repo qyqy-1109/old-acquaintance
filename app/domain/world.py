@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""轻量世界书（WorldStore）：独立 SQLite 表，纯按需召回、平时零存在感。
+"""共同小本本 / 小记（WorldStore）：独立 SQLite 表，纯按需召回、平时零存在感。
 
 两条检索路径：
 1. `match_entities(text)`：纯本地、零延迟、零 embedding 的精确实体/别名子串触发（仅长度 ≥2 的实体名），
@@ -26,7 +26,7 @@ EmbedFn = Callable[[list[str]], list[list[float]] | None]
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 _ALNUM_TOK_RE = re.compile(r"[a-z0-9_]+")
 _ASCII_ALNUM_TERM_RE = re.compile(r"^[a-z0-9][a-z0-9._\-\s]*[a-z0-9]$|^[a-z0-9]{2,}$")
-_GENERIC_SUBJECTS = frozenset({"设定"})
+_GENERIC_SUBJECTS = frozenset({"设定", "记忆", "小记", "其他"})
 
 
 def _parse_aliases(raw: str | list | None) -> list[str]:
@@ -50,7 +50,7 @@ def _parse_aliases(raw: str | list | None) -> list[str]:
 def _default_subject(content: str) -> str:
     clean = " ".join(str(content or "").split()).strip()
     if not clean:
-        return "设定"
+        return "小记"
     for sep in ("：", ":", "，", ",", "。", "、", " "):
         head, found, _ = clean.partition(sep)
         if found and 2 <= len(head) <= 14:
@@ -128,7 +128,7 @@ def _cosine(a: np.ndarray, b: np.ndarray) -> float:
 
 
 class WorldStore:
-    """操作 `world_entries` 表的轻量世界书，无运行期外部 JSON 双向同步债务。"""
+    """操作 `world_entries` 表的共同小本本，无运行期外部 JSON 双向同步债务。"""
 
     def __init__(self, db: Database):
         self.db = db
@@ -154,7 +154,7 @@ class WorldStore:
             embed_fn: EmbedFn | None = None) -> dict:
         clean_content = " ".join(str(content or "").split()).strip()
         if not clean_content:
-            raise ValueError("世界书内容不能为空")
+            raise ValueError("小记内容不能为空")
         clean_subject = " ".join(str(subject or "").split()).strip()[:32] or _default_subject(clean_content)
 
         # 预查重复内容以便 aliases=None 时沿用旧别名计算向量（不在 DB 锁内调网络）
@@ -175,7 +175,7 @@ class WorldStore:
                 if vecs and vecs[0]:
                     vec_blob = pack_vec(vecs[0])
             except Exception as exc:
-                log.warning("世界书向量计算失败（将以无向量写入）：%s: %s", type(exc).__name__, exc)
+                log.warning("共同小本本向量计算失败（将以无向量写入）：%s: %s", type(exc).__name__, exc)
                 vec_blob = None
 
         now = time.time()
@@ -215,11 +215,11 @@ class WorldStore:
                 (int(entry_id),),
             ).fetchone()
         if not row:
-            raise KeyError("世界书条目不存在")
+            raise KeyError("这条小记不存在")
         old_aliases = _parse_aliases(row["aliases"])
         new_content = " ".join(str(content).split()).strip() if content is not None else row["content"]
         if not new_content:
-            raise ValueError("世界书内容不能为空")
+            raise ValueError("小记内容不能为空")
         new_subject = (
             " ".join(str(subject).split()).strip()[:32]
             if subject is not None else row["subject"]
@@ -240,7 +240,7 @@ class WorldStore:
                     if vecs and vecs[0]:
                         vec_blob = pack_vec(vecs[0])
                 except Exception as exc:
-                    log.warning("世界书更新重算向量失败（已清空旧向量待补算）：%s: %s", type(exc).__name__, exc)
+                    log.warning("共同小本本更新重算向量失败（已清空旧向量待补算）：%s: %s", type(exc).__name__, exc)
                     vec_blob = None
         else:
             vec_blob = row["vec"]
@@ -308,7 +308,7 @@ class WorldStore:
                 if vecs and vecs[0]:
                     q_vec = np.asarray(vecs[0], dtype=np.float32)
             except Exception as exc:
-                log.warning("世界书向量检索失败（已降级词法召回）：%s: %s", type(exc).__name__, exc)
+                log.warning("共同小本本向量检索失败（已降级词法召回）：%s: %s", type(exc).__name__, exc)
                 q_vec = None
 
         with self.db.lock:
@@ -361,7 +361,7 @@ class WorldStore:
         return [item[3] for item in scored[:max(1, int(limit or 3))]]
 
     def backfill_vectors(self, embed_fn: EmbedFn, *, batch_size: int = 20) -> int:
-        """为缺向量的世界书条目补算向量。"""
+        """为缺向量的共同小本本条目补算向量。"""
         with self.db.lock:
             rows = self.db.conn.execute(
                 "SELECT id, subject, aliases, content FROM world_entries WHERE vec IS NULL ORDER BY id ASC LIMIT ?",
@@ -376,7 +376,7 @@ class WorldStore:
         try:
             vecs = embed_fn(texts)
         except Exception as exc:
-            log.warning("世界书向量补算失败：%s: %s", type(exc).__name__, exc)
+            log.warning("共同小本本向量补算失败：%s: %s", type(exc).__name__, exc)
             return 0
         if not vecs or len(vecs) != len(rows):
             return 0

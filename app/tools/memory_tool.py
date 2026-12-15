@@ -47,7 +47,7 @@ def make_memory_tool(store: MemoryStore, world: WorldStore, *, threshold: float 
     def _handle(args: dict, ctx: ToolContext) -> dict:
         query = str(args.get("query") or "").strip()
         if not query:
-            return {"ok": False, "error": "缺少检索关键词 query"}
+            return {"ok": False, "reason": "missing_query", "detail": "没写要查什么"}
         scope = str(args.get("scope") or "all").strip().lower()
         limit = max(1, min(8, _safe_int(args.get("limit"), 4)))
 
@@ -78,25 +78,23 @@ def make_memory_tool(store: MemoryStore, world: WorldStore, *, threshold: float 
             ]
         found = any(out.get(k) for k in ("world", "memories", "history"))
         out["found"] = found
-        if not found:
-            out["note"] = "未查到相关记录，请如实说明不要编造。"
         return out
 
     return ToolSpec(
         name="recall_memory",
-        description="按需查阅世界书设定、长期记忆事实或历史对话原话。普通日常闲聊无需调用。",
-        status_label="想一下…",
+        description="回忆以前聊过的事、提过的人或共同的小设定。普通日常聊天不用调。",
+        status_label="想起一件事…",
         timeout=6.0,
         parameters={
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "要查找的具体实体名、事件或关键词"},
+                "query": {"type": "string", "description": "想回忆的人名、事情或关键词"},
                 "scope": {
                     "type": "string",
                     "enum": ["all", "world", "memory", "history"],
-                    "description": "检索范围，默认 all",
+                    "description": "回忆范围，默认 all",
                 },
-                "limit": {"type": "integer", "description": "返回条数上限（1~8）"},
+                "limit": {"type": "integer", "description": "最多查几条（1~8）"},
             },
             "required": ["query"],
         },

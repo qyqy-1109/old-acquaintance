@@ -25,15 +25,17 @@ from app.utils import llmjson
 log = get("llm_runtime")
 
 _NO_TOOLS_CACHE: set[tuple[str, str]] = set()
+_NO_SAMPLING_CACHE: set[tuple[str, str]] = set()
 _CACHE_LOCK = threading.Lock()
 MAX_CALLS_PER_ROUND = 4
 MAX_TOOL_RESULT_CHARS = 6000
 
 
 def clear_no_tools_cache() -> None:
-    """清空不支持 tools 的端点缓存（配置重载时调用）。"""
+    """清空不支持 tools / 采样参数的端点缓存（配置重载时调用）。"""
     with _CACHE_LOCK:
         _NO_TOOLS_CACHE.clear()
+        _NO_SAMPLING_CACHE.clear()
 
 
 config.register_reload_hook(clear_no_tools_cache)
@@ -54,6 +56,27 @@ def _is_unsupported_tools_error(exc: Exception) -> bool:
     text = f"{getattr(exc, 'body', '')} {exc}".lower()
     return "tool" in text and any(
         m in text for m in ("not supported", "unsupported", "does not support", "unknown", "unrecognized", "不支持")
+    )
+
+
+def _is_unsupported_sampling_error(exc: Exception) -> bool:
+    if not isinstance(exc, BadRequestError) or getattr(exc, "status_code", None) != 400:
+        return False
+    text = f"{getattr(exc, 'body', '')} {exc}".lower()
+    return any(k in text for k in ("temperature", "top_p")) and any(
+        m in text
+        for m in (
+            "not supported",
+            "unsupported",
+            "does not support",
+            "unknown",
+            "unrecognized",
+            "invalid",
+            "only 1",
+            "cannot be",
+            "不支持",
+            "不可用",
+        )
     )
 
 
@@ -203,6 +226,16 @@ class LLMRuntime:
         with _CACHE_LOCK:
             _NO_TOOLS_CACHE.add(key)
 
+    def _sampling_allowed(self) -> bool:
+        key = (config.CHAT_BASE_URL, config.MODEL)
+        with _CACHE_LOCK:
+            return key not in _NO_SAMPLING_CACHE
+
+    def _mark_no_sampling(self) -> None:
+        key = (config.CHAT_BASE_URL, config.MODEL)
+        with _CACHE_LOCK:
+            _NO_SAMPLING_CACHE.add(key)
+
     def stream_turn(
         self,
         messages: list[dict],
@@ -210,10 +243,22 @@ class LLMRuntime:
         registry: ToolRegistry | None = None,
         tool_ctx: ToolContext | None = None,
         max_rounds: int | None = None,
+        allowed_tools: set[str] | None = None,
     ) -> Iterator[dict[str, Any]]:
         """流式对话主循环：逐块产出 delta / status / bubble_break / tool_trace 事件。"""
         loop_messages = [dict(m) for m in messages]
-        schemas = registry.schemas() if (registry and self._tools_allowed()) else []
+        if registry and self._tools_allowed():
+            all_schemas = registry.schemas()
+            if allowed_tools is not None:
+                allowed_set = set(allowed_tools)
+                schemas = [
+                    s for s in all_schemas
+                    if s.get("function", {}).get("name") in allowed_set
+                ]
+            else:
+                schemas = all_schemas
+        else:
+            schemas = []
         rounds = max(2, int(max_rounds or config.TOOL_MAX_ROUNDS))
         extra = _extra_no_think(config.CHAT_NO_THINK)
 
@@ -226,21 +271,32 @@ class LLMRuntime:
                 "stream": True,
                 **extra,
             }
+            if self._sampling_allowed():
+                kw["temperature"] = config.CHAT_TEMPERATURE
+                kw["top_p"] = config.CHAT_TOP_P
             if use_tools:
                 kw["tools"] = schemas
                 kw["tool_choice"] = "auto"
 
-            try:
-                stream = self.chat_client.chat.completions.create(**kw)
-            except Exception as exc:
-                if use_tools and round_idx == 0 and _is_unsupported_tools_error(exc):
-                    log.warning("模型 %s 不支持 tools，自动降级为纯文本对话", config.MODEL)
-                    self._mark_no_tools()
-                    schemas = []
-                    kw.pop("tools", None)
-                    kw.pop("tool_choice", None)
+            while True:
+                try:
                     stream = self.chat_client.chat.completions.create(**kw)
-                else:
+                    break
+                except Exception as exc:
+                    if use_tools and round_idx == 0 and _is_unsupported_tools_error(exc):
+                        log.warning("模型 %s 不支持 tools，自动降级为纯文本对话", config.MODEL)
+                        self._mark_no_tools()
+                        schemas = []
+                        use_tools = False
+                        kw.pop("tools", None)
+                        kw.pop("tool_choice", None)
+                        continue
+                    if ("temperature" in kw or "top_p" in kw) and _is_unsupported_sampling_error(exc):
+                        log.warning("模型 %s 不支持自定义采样参数，已改用默认采样", config.MODEL)
+                        self._mark_no_sampling()
+                        kw.pop("temperature", None)
+                        kw.pop("top_p", None)
+                        continue
                     raise
 
             round_text_parts: list[str] = []
@@ -359,22 +415,22 @@ class LLMRuntime:
 
 def _summarize_tool_result(name: str, result: dict[str, Any]) -> str:
     if not result.get("ok", True):
-        return str(result.get("error") or "未查到")[:60]
+        return str(result.get("detail") or result.get("error") or result.get("reason") or "没查到")[:60]
     if name == "get_weather":
         return f"{result.get('city', '')} {result.get('weather', '')} {result.get('temperature', '')}°C".strip()
     if name == "search_places":
-        return f"找到 {result.get('count', 0)} 个地点（{result.get('query', '')}）"
+        return f"找到 {result.get('count', 0)} 个地方（{result.get('query', '')}）"
     if name == "get_location":
-        return str(result.get("city") or "已获取位置")
+        return str(result.get("city") or "看到了位置")
     if name == "recall_memory":
         n_w = len(result.get("world") or [])
         n_m = len(result.get("memories") or [])
         n_h = len(result.get("history") or [])
-        return f"世界书 {n_w} · 记忆 {n_m} · 历史 {n_h}"
+        return f"印象 {n_w} · 记忆 {n_m} · 聊天记录 {n_h}"
     if name == "view_image":
-        return f"查看图片 {result.get('filename', '')}".strip()
+        return f"看了图片 {result.get('filename', '')}".strip()
     if name == "watch_video":
         title = result.get("title") or result.get("filename") or "视频"
         frames = result.get("frames_analyzed")
         return f"看了《{title[:18]}》" + (f"（{frames} 帧）" if frames else "")
-    return "已完成"
+    return "查好了"

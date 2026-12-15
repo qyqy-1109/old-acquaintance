@@ -13,6 +13,7 @@ from __future__ import annotations
 import inspect
 import json
 import os
+import re
 import threading
 import time
 from typing import Any, Iterator
@@ -40,6 +41,215 @@ from app.utils import bubbles, tts
 from app.utils.bubbles import MARK
 
 log = get("chat_service")
+
+_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_CODE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$", re.DOTALL | re.IGNORECASE)
+_BASE_TOOLS = ("recall_memory", "get_location", "get_weather", "search_places")
+_MAX_CARD_RAW_LEN = 12000
+
+_CARD_PARSE_SYSTEM = """你是角色设定整理助手。请将下面这段人物设定、角色简介或聊天风格描述，整理为严格的 JSON 对象，不要附加任何解释或代码块：
+{
+  "name": "她的名字（<=32字，未提及填\"\"）",
+  "call_user": "她怎么称呼对方（<=24字，未提及填\"\"）",
+  "user_call_me": "对方怎么称呼她（<=24字，未提及填\"\"）",
+  "core": "她的性格底色、说话风格与小脾气（<=1000字，自然口语描述，去客服腔）",
+  "relationship": "两人的关系背景与相处模式（<=400字，未提及填\"\"）",
+  "principles": ["最多5条简短相处原则，每条<=80字"],
+  "voice_samples": [{"user": "对方说的一句日常话", "assistant": "她会怎么自然回复"}],
+  "greeting": "初次见面的自然开场白（<=200字，未提及填\"\"）"
+}
+要求：
+- 忠实保留原文中的性格、口癖、称呼和关系感，不要套用 AI 助手或客服口吻；
+- voice_samples 最多 4 组，没有合适示例则填 []；
+- 信息缺失的字段留空字符串或空数组，不要杜撰。"""
+
+
+def _clean_single_line(value: Any, max_len: int) -> str:
+    return " ".join(str(value or "").split()).strip()[:max_len]
+
+
+def _clean_multiline(value: Any, max_len: int) -> str:
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return text[:max_len]
+
+
+def _replace_card_placeholders(text: str, *, char_name: str = "", user_name: str = "") -> str:
+    if not text:
+        return ""
+    out = re.sub(r"\{\{\s*char\s*\}\}", char_name or "她", text, flags=re.IGNORECASE)
+    out = re.sub(r"\{\{\s*user\s*\}\}", user_name or "你", out, flags=re.IGNORECASE)
+    return out
+
+
+def _parse_mes_example(raw_example: str, *, char_name: str = "", user_name: str = "") -> list[dict[str, str]]:
+    """将 SillyTavern 的 mes_example 解析为最多 4 组 {user, assistant} 语感样本。"""
+    text = str(raw_example or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return []
+
+    user_labels = {"{{user}}", "user", "用户", "你"}
+    char_labels = {"{{char}}", "char", "assistant", "助手", "她"}
+    if user_name:
+        user_labels.add(user_name.lower())
+    if char_name:
+        char_labels.add(char_name.lower())
+
+    def _match_speaker(line: str) -> tuple[str | None, str]:
+        m = re.match(r"^\s*([^:：\n]{1,32}?)\s*[:：]\s*(.*)$", line)
+        if not m:
+            return None, line
+        speaker = m.group(1).strip().lower()
+        body = m.group(2).strip()
+        if speaker in user_labels:
+            return "user", body
+        if speaker in char_labels:
+            return "assistant", body
+        return None, line
+
+    samples: list[dict[str, str]] = []
+    blocks = re.split(r"<START>", text, flags=re.IGNORECASE)
+    for block in blocks:
+        if len(samples) >= 4:
+            break
+        turns: list[tuple[str, str]] = []
+        for raw_line in block.splitlines():
+            line = raw_line.strip()
+            if not line:
+                continue
+            role, body = _match_speaker(line)
+            if role is not None:
+                turns.append((role, body))
+            elif turns:
+                prev_role, prev_body = turns[-1]
+                turns[-1] = (prev_role, f"{prev_body} {line}".strip())
+
+        pending_user = ""
+        for role, body in turns:
+            cleaned = _replace_card_placeholders(body, char_name=char_name, user_name=user_name)
+            limit = 160 if role == "user" else 240
+            cleaned = " ".join(cleaned.split()).strip()[:limit]
+            if not cleaned:
+                continue
+            if role == "user":
+                pending_user = cleaned
+            elif role == "assistant" and pending_user:
+                samples.append({"user": pending_user, "assistant": cleaned})
+                pending_user = ""
+                if len(samples) >= 4:
+                    break
+    return samples
+
+
+def _normalize_voice_samples(raw: Any, *, char_name: str = "", user_name: str = "") -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        u = item.get("user") if item.get("user") is not None else item.get("u")
+        a = (
+            item.get("assistant")
+            if item.get("assistant") is not None
+            else (item.get("char") if item.get("char") is not None else item.get("a"))
+        )
+        u_clean = _clean_single_line(_replace_card_placeholders(str(u or ""), char_name=char_name, user_name=user_name), 160)
+        a_clean = _clean_single_line(_replace_card_placeholders(str(a or ""), char_name=char_name, user_name=user_name), 240)
+        if u_clean and a_clean:
+            out.append({"user": u_clean, "assistant": a_clean})
+        if len(out) >= 4:
+            break
+    return out
+
+
+def _normalize_kernel_draft(raw: dict[str, Any]) -> dict[str, Any]:
+    """清洗并截断角色卡解析草案，确保严格符合 KernelIn 字段约束。"""
+    card = raw.get("data") if isinstance(raw.get("data"), dict) else raw
+
+    name = _clean_single_line(card.get("name") or raw.get("name") or "", 32)
+    call_user = _clean_single_line(card.get("call_user") or raw.get("call_user") or "", 24)
+    user_call_me = _clean_single_line(card.get("user_call_me") or raw.get("user_call_me") or "", 24)
+
+    raw_core = card.get("core")
+    if not isinstance(raw_core, str) or not raw_core.strip():
+        parts = [
+            str(card.get(k) or "").strip()
+            for k in ("description", "personality")
+            if isinstance(card.get(k), str) and str(card.get(k) or "").strip()
+        ]
+        raw_core = "\n\n".join(parts)
+    core = _clean_multiline(
+        _replace_card_placeholders(str(raw_core or ""), char_name=name, user_name=call_user),
+        1000,
+    )
+
+    raw_rel = card.get("relationship")
+    if not isinstance(raw_rel, str) or not raw_rel.strip():
+        raw_rel = card.get("scenario") if isinstance(card.get("scenario"), str) else ""
+    relationship = _clean_multiline(
+        _replace_card_placeholders(str(raw_rel or ""), char_name=name, user_name=call_user),
+        400,
+    )
+
+    principles: list[str] = []
+    raw_principles = card.get("principles")
+    if isinstance(raw_principles, list):
+        for item in raw_principles:
+            p = _clean_single_line(
+                _replace_card_placeholders(str(item or ""), char_name=name, user_name=call_user),
+                80,
+            )
+            if p and p not in principles:
+                principles.append(p)
+            if len(principles) >= 5:
+                break
+
+    voice_samples = _normalize_voice_samples(
+        card.get("voice_samples"), char_name=name, user_name=call_user,
+    )
+    if not voice_samples and isinstance(card.get("mes_example"), str):
+        voice_samples = _parse_mes_example(
+            card.get("mes_example") or "", char_name=name, user_name=call_user,
+        )
+
+    raw_greeting = card.get("greeting")
+    if not isinstance(raw_greeting, str) or not raw_greeting.strip():
+        raw_greeting = card.get("first_mes") if isinstance(card.get("first_mes"), str) else ""
+    greeting = _clean_multiline(
+        _replace_card_placeholders(str(raw_greeting or ""), char_name=name, user_name=call_user),
+        200,
+    )
+
+    return {
+        "name": name,
+        "call_user": call_user,
+        "user_call_me": user_call_me,
+        "core": core,
+        "relationship": relationship,
+        "principles": principles,
+        "voice_samples": voice_samples,
+        "greeting": greeting,
+    }
+
+
+def try_parse_character_card_json(raw_text: str) -> dict[str, Any] | None:
+    """纯本地零延迟解析扁平 JSON 或 SillyTavern Character Card V2；非合法 JSON dict 返回 None。"""
+    text = str(raw_text or "").strip()
+    if not text:
+        return None
+    m = _CODE_FENCE_RE.match(text)
+    if m:
+        text = m.group(1).strip()
+    if not text.startswith("{"):
+        return None
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    return _normalize_kernel_draft(parsed)
 
 
 class EmptyReply(RuntimeError):
@@ -119,6 +329,58 @@ class ChatService:
         )
 
     # ==================== 对话准备与流式生成 ====================
+    def select_tools_for_turn(
+        self,
+        user_message: str,
+        attachments: list[str] | None = None,
+    ) -> set[str]:
+        """按本轮实际需要挂载工具：闲聊不挂视觉工具，含图才挂 view_image，含视频或链接才挂 watch_video。"""
+        registered = set(self.tools.names())
+        selected = {name for name in _BASE_TOOLS if name in registered}
+        has_image = False
+        has_video = False
+        for raw_mid in (attachments or ()):
+            mid = str(raw_mid or "").strip()
+            if not mid:
+                continue
+            item = self.media.get(mid)
+            if item:
+                kind = str(item.get("kind") or "").lower()
+                if kind == "image":
+                    has_image = True
+                elif kind == "video":
+                    has_video = True
+            elif mid.startswith("img_"):
+                has_image = True
+            elif mid.startswith("vid_"):
+                has_video = True
+        if has_image and "view_image" in registered:
+            selected.add("view_image")
+        if (has_video or bool(_URL_RE.search(str(user_message or "")))) and "watch_video" in registered:
+            selected.add("watch_video")
+        return selected
+
+    def parse_character_card(self, raw_text: str) -> dict[str, Any]:
+        """轻量导入角色设定：JSON 零延迟本地解析，纯文本调现有 LLM 一键整理；仅返回预览草案，不覆盖内核。"""
+        cleaned = str(raw_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()[:_MAX_CARD_RAW_LEN]
+        if not cleaned:
+            raise ValueError("角色设定内容不能为空")
+
+        local_draft = try_parse_character_card_json(cleaned)
+        if local_draft is not None:
+            return {"draft": local_draft, "source": "json"}
+
+        json_call = getattr(self.llm, "json_call", None)
+        if not callable(json_call):
+            raise RuntimeError("当前模型未就绪，暂时无法整理纯文本角色设定")
+        data, err = json_call([
+            {"role": "system", "content": _CARD_PARSE_SYSTEM},
+            {"role": "user", "content": cleaned},
+        ])
+        if not isinstance(data, dict):
+            raise RuntimeError(f"未能整理出有效角色设定：{err or '模型返回格式异常'}")
+        return {"draft": _normalize_kernel_draft(data), "source": "llm"}
+
     def prepare(
         self,
         user_message: str,
@@ -128,7 +390,7 @@ class ChatService:
         session_id: str | None = None,
         recent_override: list[dict] | None = None,
     ) -> tuple[list[dict], list[dict]]:
-        """装配极简常驻脑区 + 精确实体轻触发世界书（平时闲聊 0 世界书注入）。"""
+        """装配极简常驻脑区 + 精确实体轻触发共同小本本（平时闲聊 0 注入）。"""
         self.media.cleanup_expired()
         sid = session_id or self.store.session
         constraints = [c["text"] for c in self.store.constraints(limit=config.MAX_CONSTRAINTS)]
@@ -140,6 +402,7 @@ class ChatService:
             if recent_override is not None
             else self.store.recent_messages(window=config.WINDOW, session_id=sid)
         )
+        last_msg_ts = float(recent[-1]["ts"]) if recent and recent[-1].get("ts") else None
 
         system = build_system_prompt(
             name=self.kernel.name,
@@ -151,6 +414,10 @@ class ChatService:
             summary=summary_text,
             inject_time=config.INJECT_TIME,
             multi_message=multi_message,
+            call_user=self.kernel.call_user,
+            user_call_me=self.kernel.user_call_me,
+            relationship=self.kernel.relationship,
+            last_msg_ts=last_msg_ts,
         )
         attach_note = self.media.format_attachment_note(attachments or [])
         messages = build_chat_messages(
@@ -158,13 +425,14 @@ class ChatService:
             recent_messages=recent,
             user_message=user_message,
             attachments_note=attach_note,
+            voice_samples=self.kernel.voice_samples,
         )
         recalled = [
             {"kind": "world", "subject": w["subject"], "text": w["content"]}
             for w in matched_world
         ]
         layer_health.mark(self.user_id, "recall", "ok" if recalled else "empty",
-                          f"精确命中世界书 {len(recalled)} 条" if recalled else "按需待命")
+                          f"精确命中共同小本本 {len(recalled)} 条" if recalled else "按需待命")
         return messages, recalled
 
     def stream_turn(
@@ -172,10 +440,21 @@ class ChatService:
         messages: list[dict],
         *,
         client_location: dict | None = None,
+        allowed_tools: set[str] | None = None,
     ) -> Iterator[dict[str, Any]]:
         ctx = self._make_tool_context(client_location=client_location)
         used_tools: list[dict] = []
-        for event in self.llm.stream_turn(messages, registry=self.tools, tool_ctx=ctx):
+        call_kw: dict[str, Any] = {"registry": self.tools, "tool_ctx": ctx}
+        if allowed_tools is not None:
+            try:
+                params = inspect.signature(self.llm.stream_turn).parameters
+                if "allowed_tools" in params or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+                ):
+                    call_kw["allowed_tools"] = allowed_tools
+            except (TypeError, ValueError):
+                call_kw["allowed_tools"] = allowed_tools
+        for event in self.llm.stream_turn(messages, **call_kw):
             if event.get("type") == "tool_trace":
                 used_tools.extend(event.get("items") or [])
             yield event
@@ -193,10 +472,13 @@ class ChatService:
         *,
         multi_message: bool = False,
         client_location: dict | None = None,
+        allowed_tools: set[str] | None = None,
     ) -> tuple[str, list[str], list[dict]]:
         chunks: list[str] = []
         tool_trace: list[dict] = []
-        for ev in self.stream_turn(messages, client_location=client_location):
+        for ev in self.stream_turn(
+            messages, client_location=client_location, allowed_tools=allowed_tools,
+        ):
             ev_type = ev.get("type")
             if ev_type == "delta":
                 chunks.append(str(ev.get("text") or ""))
@@ -232,8 +514,12 @@ class ChatService:
             attachments=attachments,
             session_id=sid,
         )
+        allowed_tools = self.select_tools_for_turn(user_message, attachments)
         clean, parts, tool_trace = self._collect_turn(
-            messages, multi_message=multi_message, client_location=client_location,
+            messages,
+            multi_message=multi_message,
+            client_location=client_location,
+            allowed_tools=allowed_tools,
         )
         if run_background:
             note = self.finish_turn(user_message, clean, session_id=sid)
@@ -282,23 +568,29 @@ class ChatService:
             layer_health.mark(self.user_id, "memory_write", "disabled", "自动提炼已关闭")
             return ""
         try:
-            if "session_id" in inspect.signature(self.extractor.process_turn).parameters:
-                report = self.extractor.process_turn(user_message, clean_reply, session_id=session_id)
-            else:
-                report = self.extractor.process_turn(user_message, clean_reply)
+            params = inspect.signature(self.extractor.process_turn).parameters
+            accepts_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+            ext_kw: dict[str, Any] = {}
+            if session_id is not None and ("session_id" in params or accepts_var_kw):
+                ext_kw["session_id"] = session_id
+            if "assistant_name" in params or accepts_var_kw:
+                ext_kw["assistant_name"] = self.kernel.name
+            if "call_user" in params or accepts_var_kw:
+                ext_kw["call_user"] = self.kernel.call_user
+            report = self.extractor.process_turn(user_message, clean_reply, **ext_kw)
             # 顺手补算少量缺向量条目，保证召回健康
             if self.llm.embed is not None:
                 self.store.backfill_vectors(self.llm.embed, batch_size=10)
                 self.world.backfill_vectors(self.llm.embed, batch_size=10)
             layer_health.mark(
                 self.user_id, "memory_write", "ok",
-                f"事实+{report['facts']} 约束+{report['constraints']} 话头+{report['loops_opened']}/-{report['loops_closed']}",
+                f"事实+{report['facts']} 相处默契+{report['constraints']} 惦记+{report['loops_opened']}/-{report['loops_closed']}",
             )
             if report["summarized"]:
-                layer_health.mark(self.user_id, "summary", "ok", "已更新滚动摘要")
+                layer_health.mark(self.user_id, "summary", "ok", "已更新滚动回忆")
             self.memory_issues = self.store.audit()
-            return (f"记忆已更新（事实+{report['facts']}、约束+{report['constraints']}、"
-                    f"话头+{report['loops_opened']}）")
+            return (f"记忆已更新（事实+{report['facts']}、相处默契+{report['constraints']}、"
+                    f"惦记+{report['loops_opened']}）")
         except Exception as exc:
             log.warning("后台记忆提炼失败：%s: %s", type(exc).__name__, exc)
             layer_health.mark(self.user_id, "memory_write", "degraded", f"{type(exc).__name__}: {exc}")
@@ -370,8 +662,12 @@ class ChatService:
             session_id=sid,
             recent_override=history_before,
         )
+        allowed_tools = self.select_tools_for_turn(user_msg, None)
         clean, _, _ = self._collect_turn(
-            messages, multi_message=True, client_location=client_location,
+            messages,
+            multi_message=True,
+            client_location=client_location,
+            allowed_tools=allowed_tools,
         )
 
         # 生成成功后再原子替换最后一条助手回复，绝不在调用模型前删除旧回复
@@ -435,7 +731,7 @@ class ChatService:
             items = self.store.list_memories(limit=15)
             lines = [f"长期事实 {st['facts']} 条 · 硬约束 {st['constraints']} 条 · 当前会话 {st['session_messages']} 条消息"]
             for m in items:
-                tag = "[约束]" if m["kind"] == "constraint" else "[事实]"
+                tag = "[相处默契]" if m["kind"] == "constraint" else "[记忆]"
                 lines.append(f"#{m['id']} {tag} {m['text']}")
             return "\n".join(lines)
 
@@ -453,8 +749,9 @@ class ChatService:
             if not active:
                 return "当前没有挂起的未完话头。"
             return "\n".join(
-                f"#{l['id']} {l['topic']}：{l['summary']}" + (f"（{l['due_date']}）" if l.get("due_date") else "")
-                for l in active
+                f"#{item['id']} {item['topic']}：{item['summary']}"
+                + (f"（{item['due_date']}）" if item.get("due_date") else "")
+                for item in active
             )
 
         return f"不支持的命令：{head}。可用：/mem、/mem check、/world、/loops、/clear、/forget"

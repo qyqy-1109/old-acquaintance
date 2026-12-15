@@ -20,12 +20,19 @@ from app.controllers.deps import (
     require_keys as _require_keys,
     same_origin as _same_origin,
     svc,
-    uid_of,
 )
-from app.controllers.schema import ChatIn, CommandIn, KernelIn, LoopIn, MemoryIn, WorldIn
+from app.controllers.schema import (
+    ChatIn,
+    CommandIn,
+    KernelIn,
+    KernelParseIn,
+    LoopIn,
+    MemoryIn,
+    WorldIn,
+)
 from app.log import get
 from app.services import layer_health
-from app.services.chat_service import EmptyReply
+from app.services.chat_service import EmptyReply, try_parse_character_card_json
 from app.utils.bubbles import MARK
 
 router = APIRouter(prefix="/api", tags=["chat"])
@@ -206,6 +213,9 @@ def chat_stream(body: ChatIn, request: Request) -> StreamingResponse:
         raise
     prepare_ms = round((time.perf_counter() - t0) * 1000)
 
+    select_fn = getattr(service, "select_tools_for_turn", None)
+    allowed_tools = select_fn(user_text, body.attachments) if callable(select_fn) else None
+
     def events():
         committed = False
         refunded = False
@@ -223,7 +233,12 @@ def chat_stream(body: ChatIn, request: Request) -> StreamingResponse:
             t_start = time.perf_counter()
             first_ms: int | None = None
             try:
-                for ev in service.stream_turn(messages, client_location=loc):
+                stream_iter = (
+                    service.stream_turn(messages, client_location=loc, allowed_tools=allowed_tools)
+                    if allowed_tools is not None
+                    else service.stream_turn(messages, client_location=loc)
+                )
+                for ev in stream_iter:
                     ev_type = ev.get("type")
                     if ev_type == "delta":
                         text = str(ev.get("text") or "")
@@ -321,7 +336,7 @@ def chat_stream(body: ChatIn, request: Request) -> StreamingResponse:
     )
 
 
-# ==================== 内核与头像（极简，无角色卡）====================
+# ==================== 她的设定与头像 ====================
 @router.get("/kernel")
 def get_kernel(request: Request) -> dict:
     return svc(request).kernel.snapshot()
@@ -332,10 +347,31 @@ def update_kernel(body: KernelIn, request: Request) -> dict:
     _same_origin(request)
     try:
         return svc(request).kernel.update(
-            name=body.name, core=body.core, principles=body.principles,
+            name=body.name,
+            call_user=body.call_user,
+            user_call_me=body.user_call_me,
+            core=body.core,
+            relationship=body.relationship,
+            principles=body.principles,
+            voice_samples=body.voice_samples,
+            greeting=body.greeting,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/kernel/parse")
+def parse_kernel_card(body: KernelParseIn, request: Request) -> dict:
+    _same_origin(request)
+    service = svc(request)
+    if try_parse_character_card_json(body.raw_text) is None:
+        _require_keys("整理纯文本设定需要先在设置页配置模型 API Key；粘贴 JSON 角色卡则可直接本地导入。")
+    try:
+        return service.parse_character_card(body.raw_text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 @router.get("/kernel/avatar")

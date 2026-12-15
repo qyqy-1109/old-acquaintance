@@ -173,15 +173,16 @@ class MediaStore:
             return dict(item)
 
     def format_attachment_note(self, media_ids: list[str]) -> str:
-        """为本次用户消息生成极简附件索引，供模型按需调用 view_image / watch_video。"""
+        """为本次用户消息生成自然短注，供模型按需调用 view_image / watch_video。"""
         lines: list[str] = []
         for mid in media_ids or ():
             item = self.get(mid)
             if not item:
                 continue
-            label = "图片" if item["kind"] == "image" else "短视频"
-            size_kb = max(1, round(item["size"] / 1024))
-            lines.append(f"[附件{label} media_id={item['id']} 文件名={item['filename']} 大小={size_kb}KB]")
+            if item["kind"] == "image":
+                lines.append(f"[对方发来一张附件图片 id={item['id']} {item['filename']}]")
+            else:
+                lines.append(f"[对方发来一段附件视频 id={item['id']} {item['filename']}]")
         return "\n".join(lines)
 
     def cleanup_expired(self) -> int:

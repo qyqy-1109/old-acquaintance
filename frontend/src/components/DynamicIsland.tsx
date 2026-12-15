@@ -4,10 +4,8 @@ import {
   CloudSun,
   Compass,
   Film,
-  KeyRound,
-  LogOut,
-  MessagesSquare,
   Search,
+  Settings,
   Sparkles,
   Sun,
   Volume2,
@@ -22,15 +20,13 @@ export interface IslandStatus {
 
 interface DynamicIslandProps {
   kernelName: string;
+  avatarSrc?: string;
   status: IslandStatus;
   ttsEnabled: boolean;
-  demo?: boolean;
   onToggleTts: () => void;
   onOpenSearch: () => void;
-  onOpenSessions: () => void;
   onOpenSettings: () => void;
   onReplaySplash: () => void;
-  onLogout: () => void;
 }
 
 function accentForTool(tool?: string): { dot: string; glow: string; Icon: typeof Sparkles } {
@@ -51,18 +47,16 @@ const ISLAND_SPRING = {
 
 export function DynamicIsland({
   kernelName,
+  avatarSrc = "",
   status,
   ttsEnabled,
-  demo = false,
   onToggleTts,
   onOpenSearch,
-  onOpenSessions,
   onOpenSettings,
   onReplaySplash,
-  onLogout,
 }: DynamicIslandProps) {
   const [expanded, setExpanded] = useState(false);
-  const [trayWidth, setTrayWidth] = useState(208);
+  const [trayWidth, setTrayWidth] = useState(148);
 
   const islandRef = useRef<HTMLDivElement | null>(null);
   const trayInnerRef = useRef<HTMLDivElement | null>(null);
@@ -74,6 +68,8 @@ export function DynamicIsland({
   const isExpanded = expanded && canExpand;
   const accent = accentForTool(status.tool);
   const StatusIcon = accent.Icon;
+  const displayName = kernelName || "旧识";
+  const initialChar = displayName.slice(0, 1);
 
   useEffect(() => {
     if (isWorking) setExpanded(false);
@@ -98,7 +94,7 @@ export function DynamicIsland({
     const ro = new ResizeObserver(measure);
     if (trayInnerRef.current) ro.observe(trayInnerRef.current);
     return () => ro.disconnect();
-  }, [demo]);
+  }, []);
 
   useEffect(() => {
     if (!isExpanded) return;
@@ -133,58 +129,43 @@ export function DynamicIsland({
     }, 260);
   }
 
-  const logoutLabel = demo ? "退出演示" : "退出登录";
-
   const actions = [
     {
-      key: "sessions",
-      label: "切换会话",
-      title: "切换会话",
-      onClick: () => { setExpanded(false); onOpenSessions(); },
-      icon: <MessagesSquare className="size-3.5" />,
-      hoverClass: "hover:text-white",
-    },
-    {
       key: "search",
-      label: "搜索记忆与对话",
-      title: "搜索记忆与对话（Ctrl/Cmd+K）",
+      label: "翻聊天记录",
+      title: "翻聊天记录（Ctrl/Cmd+K）",
       onClick: () => { setExpanded(false); onOpenSearch(); },
       icon: <Search className="size-3.5" />,
       hoverClass: "hover:text-white",
     },
     {
       key: "tts",
-      label: ttsEnabled ? "关闭语音朗读" : "开启语音朗读",
-      title: ttsEnabled ? "关闭语音朗读" : "开启语音朗读",
+      label: ttsEnabled ? "关闭她的声音" : "开启她的声音",
+      title: ttsEnabled ? "她的声音：已开启" : "她的声音：已静音",
       onClick: onToggleTts,
       icon: ttsEnabled ? <Volume2 className="size-3.5 text-[#67c2ad]" /> : <VolumeX className="size-3.5" />,
       hoverClass: "hover:text-white",
     },
     {
-      key: "settings",
-      label: "模型与视觉/地图设置",
-      title: "模型与视觉/地图设置",
-      onClick: () => { setExpanded(false); onOpenSettings(); },
-      icon: <KeyRound className="size-3.5 text-[#e8a054]" />,
-      hoverClass: "hover:text-white",
-    },
-    {
       key: "splash",
-      label: "重放推窗见光开屏",
-      title: "重放「推窗见光」开屏",
+      label: "重温推窗",
+      title: "重温推窗",
       onClick: () => { setExpanded(false); onReplaySplash(); },
       icon: <Sun className="size-3.5 text-[#f2c078]" />,
       hoverClass: "hover:text-white",
     },
     {
-      key: "logout",
-      label: logoutLabel,
-      title: logoutLabel,
-      onClick: () => { setExpanded(false); onLogout(); },
-      icon: <LogOut className="size-3.5" />,
-      hoverClass: "hover:text-[#f2a6b3]",
+      key: "settings",
+      label: "设置",
+      title: "设置",
+      onClick: () => { setExpanded(false); onOpenSettings(); },
+      icon: <Settings className="size-3.5 text-white/80" />,
+      hoverClass: "hover:text-white",
     },
   ];
+
+  const dotColor = status.mode === "error" ? "#e07b88" : accent.dot;
+  const dotGlow = status.mode === "error" ? "rgba(224,123,136,0.7)" : accent.glow;
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-4">
@@ -192,7 +173,7 @@ export function DynamicIsland({
         ref={islandRef}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
-        className="dynamic-island pointer-events-auto flex h-10 max-w-[calc(100vw-2rem)] items-center overflow-hidden rounded-full px-3.5 text-xs text-[#f6f3ec]"
+        className="dynamic-island pointer-events-auto flex h-10 max-w-[calc(100vw-2rem)] items-center overflow-hidden rounded-full px-3 text-xs text-[#f6f3ec]"
       >
         <button
           type="button"
@@ -205,23 +186,40 @@ export function DynamicIsland({
           className="pressable flex shrink-0 items-center gap-2.5 text-left disabled:cursor-default"
           title={isWorking ? status.label : isExpanded ? "收起快捷操作" : "展开快捷操作"}
         >
-          {/* 多色呼吸光点 */}
-          <span className="relative flex size-2.5 shrink-0 items-center justify-center">
-            {isWorking && (
-              <motion.span
-                className="absolute inset-0 rounded-full"
-                style={{ backgroundColor: accent.dot }}
-                animate={{ scale: [1, 1.9, 1], opacity: [0.75, 0, 0.75] }}
-                transition={{ duration: 1.5, repeat: Infinity, ease: "easeInOut" }}
+          {/* 22px 她的圆形头像 + 右下角 7px 在线呼吸光点 */}
+          <span className="relative flex size-[22px] shrink-0 items-center justify-center">
+            <span className="flex size-[22px] items-center justify-center overflow-hidden rounded-full border border-white/20 bg-gradient-to-br from-[#56aa96]/90 to-[#e5954a]/85 text-[10.5px] font-medium text-[#fffdf9]">
+              {avatarSrc ? (
+                <img src={avatarSrc} alt={displayName} className="h-full w-full object-cover" />
+              ) : (
+                <span className="font-serif leading-none">{initialChar}</span>
+              )}
+            </span>
+
+            <span className="absolute -right-0.5 -bottom-0.5 flex size-[7px] items-center justify-center">
+              {isWorking ? (
+                <motion.span
+                  className="absolute inset-[-2px] rounded-full"
+                  style={{ backgroundColor: dotColor }}
+                  animate={{ scale: [1, 1.85, 1], opacity: [0.78, 0, 0.78] }}
+                  transition={{ duration: 1.4, repeat: Infinity, ease: "easeInOut" }}
+                />
+              ) : (
+                <motion.span
+                  className="absolute inset-[-1px] rounded-full"
+                  style={{ backgroundColor: dotColor }}
+                  animate={{ opacity: [0.35, 0.75, 0.35] }}
+                  transition={{ duration: 3.2, repeat: Infinity, ease: "easeInOut" }}
+                />
+              )}
+              <span
+                className="relative size-[7px] rounded-full ring-[1.5px] ring-[#1c2421] transition-colors duration-200"
+                style={{
+                  backgroundColor: dotColor,
+                  boxShadow: `0 0 8px ${dotGlow}`,
+                }}
               />
-            )}
-            <span
-              className="relative size-2 rounded-full transition-colors duration-200"
-              style={{
-                backgroundColor: status.mode === "error" ? "#e07b88" : accent.dot,
-                boxShadow: `0 0 10px ${status.mode === "error" ? "rgba(224,123,136,0.7)" : accent.glow}`,
-              }}
-            />
+            </span>
           </span>
 
           <AnimatePresence mode="wait" initial={false}>
@@ -234,7 +232,7 @@ export function DynamicIsland({
                 transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
                 className="flex max-w-[220px] items-center gap-1.5 whitespace-nowrap font-medium tracking-wide"
               >
-                <StatusIcon className="size-3.5 shrink-0" style={{ color: accent.dot }} />
+                {status.tool && <StatusIcon className="size-3.5 shrink-0" style={{ color: dotColor }} />}
                 <span className="truncate">{status.label}</span>
               </motion.span>
             ) : (
@@ -244,9 +242,9 @@ export function DynamicIsland({
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.18 }}
-                className="whitespace-nowrap font-medium tracking-wider text-[#f3efe6]"
+                className="whitespace-nowrap pr-0.5 font-medium tracking-wider text-[#f3efe6]"
               >
-                {kernelName || "旧识"}
+                {displayName}
               </motion.span>
             )}
           </AnimatePresence>

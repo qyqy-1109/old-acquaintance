@@ -13,20 +13,17 @@ import {
 import { readEvents } from "@/lib/sse";
 import { BubbleSplitter, MARK } from "@/lib/bubbles";
 import { AudioPlayer } from "@/lib/audio";
-import { LIMITS } from "@/lib/labels";
+import { KERNEL_PRESETS, LIMITS, inferToolFromLabel, toolRunningLabel } from "@/lib/labels";
 import { SplashWindow } from "@/components/SplashWindow";
 import { DynamicIsland, type IslandStatus } from "@/components/DynamicIsland";
 import { FloatingNav, type ViewId } from "@/components/FloatingNav";
 import { ChatView, type DisplayMessage } from "@/components/ChatView";
 import { MemoryView } from "@/components/MemoryView";
-import { WorldView } from "@/components/WorldView";
 import { KernelView } from "@/components/KernelView";
 import { AuthEntry } from "@/components/AuthEntry";
 import {
-  FeedbackModal,
   LegacyClaimModal,
   SearchModal,
-  SessionsModal,
   SettingsModal,
 } from "@/components/Modals";
 
@@ -42,34 +39,38 @@ function toDisplayMessages(raw: ChatMessage[]): DisplayMessage[] {
   return raw.map(m => ({
     id: `seq-${m.seq}-${m.ts}`,
     seq: m.seq,
+    ts: m.ts,
     role: m.role,
     bubbles: m.role === "assistant" ? splitStoredText(m.content) : [m.content],
   }));
 }
 
+const DEMO_PRESET = KERNEL_PRESETS[0];
+
 const DEMO_STATE: AppStateData = {
   model: "演示对话模型",
   vision_model: "演示视觉模型",
   kernel: {
-    name: "旧识",
-    core: "温和、清醒、不装熟、不演剧本。记得你提过的小事，但也允许大片安静的留白；开心时接住你的光，累的时候不急着给人生建议。",
-    principles: [
-      "不捏造记忆或虚构天气、地点与视频细节",
-      "工具只在真正需要时静默调用，平时零打扰",
-      "保持平等克制的陪伴感，不讨好、不说教",
-    ],
+    name: DEMO_PRESET.name,
+    call_user: DEMO_PRESET.call_user,
+    user_call_me: DEMO_PRESET.user_call_me,
+    core: DEMO_PRESET.core,
+    relationship: DEMO_PRESET.relationship,
+    principles: DEMO_PRESET.principles,
+    voice_samples: DEMO_PRESET.voice_samples,
+    greeting: DEMO_PRESET.greeting,
     has_avatar: false,
     updated_at: Date.now() / 1000,
   },
-  stats: { facts: 3, constraints: 2, missing_vec: 0, session_messages: 3, total_messages: 3 },
+  stats: { facts: 3, constraints: 2, missing_vec: 0, session_messages: 2, total_messages: 2 },
   constraints: [
-    { id: 1, text: "晚上十一点后聊天尽量简短，不展开长篇讨论", kind: "constraint", ts: 1700000000 },
-    { id: 2, text: "称呼直接叫名字即可，不用敬语", kind: "constraint", ts: 1700000000 },
+    { id: 1, text: "晚上十一点后少唠叨，早点催我睡觉", kind: "constraint", ts: 1700000000 },
+    { id: 2, text: "平时直接叫昵称就好，不要客气", kind: "constraint", ts: 1700000000 },
   ],
   open_loops: [
     {
       id: 1,
-      topic: "周末带年糕去打疫苗",
+      topic: "周六带年糕去打疫苗",
       summary: "约了周六上午城西那家宠物诊所，记得带免疫本",
       due_date: "周六",
       status: "open",
@@ -103,53 +104,58 @@ const DEMO_STATE: AppStateData = {
   },
   memory_issues: [],
   layers: {
-    memory_write: { status: "ok", detail: "SQLite V2 · 5 条记忆" },
-    summary: { status: "ok", detail: "会话摘要就绪" },
-    recall: { status: "ok", detail: "语义检索 · 0 缺向量" },
-    tools: { status: "ok", detail: "视觉 / 天气 / 位置待命" },
+    memory_write: { status: "ok", detail: "本地记录正常 · 5 条回忆" },
+    summary: { status: "ok", detail: "对话整理就绪" },
+    recall: { status: "ok", detail: "语义检索 · 0 缺索引" },
+    tools: { status: "ok", detail: "看图 / 天气 / 位置待命" },
   },
   sessions: {
     current: "demo",
-    items: [{ id: "demo", title: "晴日午后 · 演示", created_at: 0, updated_at: 0, message_count: 3, active: true }],
+    items: [{ id: "demo", title: "日常", created_at: 0, updated_at: 0, message_count: 2, active: true }],
   },
 };
 
 const DEMO_MEMORIES: MemoryItem[] = [
   ...DEMO_STATE.constraints,
-  { id: 3, text: "偏爱暖色调和干净有呼吸感的界面，不喜欢过度花哨的装饰", kind: "fact", ts: 1700000001 },
-  { id: 4, text: "住处阳台朝西，晴天傍晚常有很好看的橘色晚霞", kind: "fact", ts: 1700000002 },
-  { id: 5, text: "喝手冲偏浅烘果酸调，不太喝焦苦深烘", kind: "fact", ts: 1700000003 },
+  { id: 3, text: "住处阳台朝西，晴天傍晚常有很好看的橘色晚霞", kind: "fact", ts: 1700000001 },
+  { id: 4, text: "喝手冲偏浅烘果酸调，不太喝焦苦深烘", kind: "fact", ts: 1700000002 },
+  { id: 5, text: "周末喜欢去老街那家桂花拿铁发呆", kind: "fact", ts: 1700000003 },
 ];
 
-const DEMO_MESSAGES: DisplayMessage[] = [
-  {
-    id: "demo-1",
-    role: "user",
-    bubbles: ["刚在阳台拍了段晚霞，年糕一直趴在栏杆边发呆，顺便帮我看看明天适合出门逛逛吗？"],
-    attachments: [
-      {
-        id: "demo-vid",
-        kind: "video",
-        mime: "video/mp4",
-        filename: "阳台晚霞与年糕.mp4",
-        size: 1843200,
-      },
-    ],
-  },
-  {
-    id: "demo-2",
-    role: "assistant",
-    bubbles: [
-      "刚看完这段短视频——风把窗帘吹得微微鼓起来，年糕眯着眼晒着橘金色余晖，尾巴尖还慢悠悠地晃了两下，看着就让人心里松了一截。",
-      "顺手查了杭州明天天气，晴转多云，16°C 到 23°C，东南风 2 级，很适合下午去梧桐小馆坐会儿，或者顺路带年糕早点把疫苗打了。",
-    ],
-    recalled: [{ subject: "年糕", text: "喜欢趴在飘窗晒下午三点的太阳" }],
-    tools: [
-      { name: "watch_video", ok: true, summary: "抽取 6 帧关键画面：西晒橘色晚霞、橘猫伏于阳台木栏" },
-      { name: "get_weather", ok: true, summary: "杭州明日晴转多云 16~23°C，微风适宜外出" },
-    ],
-  },
-];
+function buildDemoMessages(): DisplayMessage[] {
+  const nowSec = Math.floor(Date.now() / 1000);
+  return [
+    {
+      id: "demo-1",
+      ts: nowSec - 120,
+      role: "user",
+      bubbles: ["刚在阳台拍了段晚霞，年糕一直趴在栏杆边发呆，顺便帮我看看明天适合出门逛逛吗？"],
+      attachments: [
+        {
+          id: "demo-vid",
+          kind: "video",
+          mime: "video/mp4",
+          filename: "阳台晚霞与年糕.mp4",
+          size: 1843200,
+        },
+      ],
+    },
+    {
+      id: "demo-2",
+      ts: nowSec - 90,
+      role: "assistant",
+      bubbles: [
+        "哇，风把窗帘吹得微微鼓起来，年糕眯着眼晒着橘金色晚霞，尾巴尖还慢悠悠晃了两下，太可爱了吧。",
+        "我顺手看了眼杭州明天的天气，晴转多云，16°C 到 23°C，风也轻轻的。下午很适合去梧桐小馆坐会儿，或者顺路早点带年糕把疫苗打了～",
+      ],
+      recalled: [{ subject: "年糕", text: "喜欢趴在飘窗晒下午三点的太阳" }],
+      tools: [
+        { name: "watch_video", ok: true, summary: "看了关键画面：西晒橘色晚霞、橘猫伏在阳台木栏" },
+        { name: "get_weather", ok: true, summary: "杭州明日晴转多云 16~23°C，微风适宜外出" },
+      ],
+    },
+  ];
+}
 
 interface ToastItem {
   id: number;
@@ -178,9 +184,8 @@ export function App() {
   const [islandStatus, setIslandStatus] = useState<IslandStatus>({ mode: "idle", label: "旧识" });
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [sessionsOpen, setSessionsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [legacyAvailable, setLegacyAvailable] = useState(false);
   const [legacyOpen, setLegacyOpen] = useState(false);
   const [toast, setToast] = useState<ToastItem | null>(null);
 
@@ -190,6 +195,7 @@ export function App() {
   const avatarUrlRef = useRef<string>("");
   const previewUrlsRef = useRef<Set<string>>(new Set());
   const memFilterRef = useRef<"" | "fact" | "constraint">("");
+  const kernelNameRef = useRef<string>("旧识");
 
   const trackPreviewUrl = useCallback((url?: string) => {
     if (url) previewUrlsRef.current.add(url);
@@ -222,7 +228,7 @@ export function App() {
     setIslandStatus(next);
     if (holdMs > 0) {
       islandTimerRef.current = window.setTimeout(() => {
-        setIslandStatus({ mode: "idle", label: "旧识" });
+        setIslandStatus({ mode: "idle", label: kernelNameRef.current });
       }, holdMs);
     }
   }, []);
@@ -242,7 +248,7 @@ export function App() {
   const audio = useMemo(
     () =>
       new AudioPlayer({
-        onBlocked: () => notify("浏览器拦截了自动播音，轻点此处播放", "audio"),
+        onBlocked: () => notify("浏览器拦截了自动播音，轻点此处听她说话", "audio"),
       }),
     [notify],
   );
@@ -279,6 +285,7 @@ export function App() {
     async (kind: "" | "fact" | "constraint" = memFilterRef.current) => {
       const st = await api.state();
       setStateData(st);
+      kernelNameRef.current = st.kernel?.name || "旧识";
       setTtsEnabled(Boolean(st.tools?.tts_enabled && st.tools?.tts_ready));
       const curSession = st.sessions?.current || "default";
       const [msgRes, memRes] = await Promise.all([
@@ -316,6 +323,7 @@ export function App() {
             setAuthenticated(true);
             await loadWorkspace();
             const leg = await api.legacyStatus().catch(() => ({ available: false }));
+            setLegacyAvailable(Boolean(leg.available));
             if (leg.available) setLegacyOpen(true);
             return;
           } catch {
@@ -345,7 +353,7 @@ export function App() {
     };
   }, [boot, audio, revokeAllPreviewUrls]);
 
-  // 全局 Cmd/Ctrl + K 快捷唤起搜索弹窗
+  // 全局 Cmd/Ctrl + K 快捷唤起「翻聊天记录与回忆」
   useEffect(() => {
     if (!authenticated) return;
     const onKey = (e: KeyboardEvent) => {
@@ -362,12 +370,13 @@ export function App() {
     setDemo(true);
     setAuthenticated(true);
     setStateData(DEMO_STATE);
-    setMessages(DEMO_MESSAGES);
+    kernelNameRef.current = DEMO_STATE.kernel.name;
+    setMessages(buildDemoMessages());
     setMemFilter("");
     memFilterRef.current = "";
     setMemories(DEMO_MEMORIES);
     setView("chat");
-    flashIsland({ mode: "done", label: "已进入晴日青釉演示模式", tool: "world" }, 2800);
+    flashIsland({ mode: "idle", label: DEMO_STATE.kernel.name });
   }
 
   async function handleLogout() {
@@ -377,9 +386,8 @@ export function App() {
     setAttachments([]);
     setDraft("");
     setSettingsOpen(false);
-    setSessionsOpen(false);
     setSearchOpen(false);
-    setFeedbackOpen(false);
+    setLegacyAvailable(false);
     if (demo) {
       setDemo(false);
       setAuthenticated(false);
@@ -397,20 +405,22 @@ export function App() {
 
   function handleRequestLocation() {
     if (!navigator.geolocation) {
-      notify("当前浏览器不支持定位，可在设置页填写兜底城市", "err");
+      notify("当前浏览器不支持定位，可在设置里填个默认城市", "err");
       return;
     }
-    flashIsland({ mode: "working", label: "获取大致位置中…", tool: "get_location" });
+    flashIsland({ mode: "working", label: toolRunningLabel("get_location"), tool: "get_location" });
     navigator.geolocation.getCurrentPosition(
       pos => {
         // 500m 模糊保护隐私，仅驻留内存不落盘
         const lat = Math.round(pos.coords.latitude * 200) / 200;
         const lon = Math.round(pos.coords.longitude * 200) / 200;
         setClientLocation({ lat, lon });
-        flashIsland({ mode: "done", label: "已按需授权大致位置（500m 模糊）", tool: "get_location" }, 2600);
+        flashIsland({ mode: "idle", label: kernelNameRef.current });
+        notify("已告诉她你大概在哪", "ok");
       },
       () => {
-        flashIsland({ mode: "error", label: "未授权定位，将使用兜底城市", tool: "get_location" }, 2600);
+        flashIsland({ mode: "idle", label: kernelNameRef.current });
+        notify("没拿到定位，之后会按默认城市看天气", "err");
       },
       { enableHighAccuracy: false, timeout: 8000 },
     );
@@ -418,10 +428,11 @@ export function App() {
 
   async function handleUploadFile(file: File) {
     if (demo) return;
-    const uploadTool = file.type.startsWith("video/") ? "watch_video" : "view_image";
+    const isVideo = file.type.startsWith("video/");
+    const uploadTool = isVideo ? "watch_video" : "view_image";
     flashIsland({
       mode: "working",
-      label: file.type.startsWith("video/") ? "上传短视频中…" : "上传图片中…",
+      label: isVideo ? "发视频中…" : "发图片中…",
       tool: uploadTool,
     });
     try {
@@ -436,9 +447,9 @@ export function App() {
         }
         return [...(keepCount > 0 ? prev.slice(-keepCount) : []), { ...res.item, previewUrl }];
       });
-      flashIsland({ mode: "done", label: `已附加 ${file.name}`, tool: uploadTool }, 2000);
+      flashIsland({ mode: "idle", label: kernelNameRef.current });
     } catch (err) {
-      flashIsland({ mode: "error", label: "附件上传失败" }, 2200);
+      flashIsland({ mode: "error", label: "没发出去" }, 2200);
       notify(err instanceof Error ? err.message : "上传失败", "err");
     }
   }
@@ -460,10 +471,10 @@ export function App() {
     if (trimmed.startsWith("/") && !attachments.length) {
       try {
         const res = await api.command(trimmed);
-        notify(res.output || "命令已执行", "ok");
+        notify(res.output || "操作已完成", "ok");
         await loadWorkspace();
       } catch (err) {
-        notify(err instanceof Error ? err.message : "命令执行失败", "err");
+        notify(err instanceof Error ? err.message : "操作失败", "err");
       }
       return;
     }
@@ -471,24 +482,27 @@ export function App() {
     const currentAttachments = [...attachments];
     setAttachments([]);
 
+    const nowSec = Math.floor(Date.now() / 1000);
     const userMsgId = `u-${Date.now()}`;
     const userMsg: DisplayMessage = {
       id: userMsgId,
+      ts: nowSec,
       role: "user",
-      bubbles: [trimmed || "帮我看看这个附件"],
+      bubbles: [trimmed || "给你看这个"],
       attachments: currentAttachments,
     };
     const botId = `a-${Date.now() + 1}`;
     const botPlaceholder: DisplayMessage = {
       id: botId,
+      ts: nowSec,
       role: "assistant",
       bubbles: [""],
-      pendingLabel: "正在倾听…",
+      pendingLabel: "正在打字…",
     };
 
     setMessages(prev => [...prev, userMsg, botPlaceholder]);
     setSending(true);
-    flashIsland({ mode: "working", label: "正在组织回复…" });
+    flashIsland({ mode: "working", label: "正在打字…" });
 
     const ac = new AbortController();
     abortRef.current = ac;
@@ -524,24 +538,19 @@ export function App() {
             setMessages(prev =>
               prev.map(m => (m.id === botId ? { ...m, recalled: ev.recalled } : m)),
             );
-            flashIsland({ mode: "working", label: "翻到了相关旧事…", tool: "world" });
+            flashIsland({
+              mode: "working",
+              label: toolRunningLabel("recall_memory"),
+              tool: "recall_memory",
+            });
           } else if (ev.type === "status") {
-            const label = ev.label || "查询中…";
+            const rawLabel = ev.label || "";
             const explicitTool = (ev as typeof ev & { tool?: string }).tool;
-            const toolHint =
-              explicitTool ||
-              (label.includes("天气")
-                ? "get_weather"
-                : label.includes("视频")
-                ? "watch_video"
-                : label.includes("图")
-                ? "view_image"
-                : label.includes("地点") || label.includes("位置")
-                ? "search_places"
-                : "recall_memory");
-            flashIsland({ mode: "working", label, tool: toolHint });
+            const toolHint = explicitTool || inferToolFromLabel(rawLabel);
+            const naturalLabel = toolRunningLabel(toolHint, rawLabel);
+            flashIsland({ mode: "working", label: naturalLabel, tool: toolHint });
             setMessages(prev =>
-              prev.map(m => (m.id === botId && !m.bubbles[0] ? { ...m, pendingLabel: label } : m)),
+              prev.map(m => (m.id === botId && !m.bubbles[0] ? { ...m, pendingLabel: naturalLabel } : m)),
             );
           } else if (ev.type === "tool_trace" && ev.items?.length) {
             setMessages(prev =>
@@ -560,15 +569,8 @@ export function App() {
                 prev.map(m => (m.id === botId ? { ...m, tools: ev.tools } : m)),
               );
             }
-            const firstTool = ev.tools?.[0]?.name;
-            flashIsland(
-              {
-                mode: "done",
-                label: ev.tools?.length ? "已核验并整理记忆" : "对话已保存",
-                tool: firstTool,
-              },
-              2200,
-            );
+            // 流式结束后静默回归 idle，绝不推送「对话已保存」等系统落库提示
+            flashIsland({ mode: "idle", label: kernelNameRef.current });
           } else if (ev.type === "audio" && ev.wav_b64 && ttsEnabled) {
             if (!audioStarted) {
               audioStarted = true;
@@ -582,16 +584,19 @@ export function App() {
         ac.signal,
       );
 
-      // 清除空占位气泡，杜绝空 done 残留脉冲「正在倾听…」
+      // 清除空占位气泡
       setMessages(prev =>
         prev
           .map(m => (m.id === botId ? { ...m, pendingLabel: undefined } : m))
           .filter(m => !(m.id === botId && m.bubbles.every(b => !b.trim()))),
       );
 
-      // 轻刷右侧状态统计并合并真实 seq，保留刚收到的 tools / recalled / attachments 展示
+      // 静默同步真实 seq 与时间戳，保留刚收到的 tools / recalled / attachments
       const st = await api.state().catch(() => null);
-      if (st) setStateData(st);
+      if (st) {
+        setStateData(st);
+        kernelNameRef.current = st.kernel?.name || "旧识";
+      }
       const cur = st?.sessions?.current || stateData?.sessions?.current || "default";
       const msgRes = await api.sessionMessages(cur).catch(() => null);
       if (msgRes?.messages?.length) {
@@ -610,10 +615,10 @@ export function App() {
         setMessages(prev =>
           prev.map(m => {
             if (m.id === userMsgId && serverUser) {
-              return { ...m, seq: serverUser.seq };
+              return { ...m, seq: serverUser.seq, ts: serverUser.ts || m.ts };
             }
             if (m.id === botId && serverBot) {
-              return { ...m, seq: serverBot.seq, pendingLabel: undefined };
+              return { ...m, seq: serverBot.seq, ts: serverBot.ts || m.ts, pendingLabel: undefined };
             }
             return m;
           }),
@@ -627,10 +632,10 @@ export function App() {
             .map(m => (m.id === botId ? { ...m, pendingLabel: undefined } : m))
             .filter(m => !(m.id === botId && m.bubbles.every(b => !b.trim()))),
         );
-        flashIsland({ mode: "idle", label: stateData?.kernel.name || "旧识" });
+        flashIsland({ mode: "idle", label: kernelNameRef.current });
       } else {
         const msg = err instanceof Error ? err.message : "发送失败";
-        flashIsland({ mode: "error", label: "回复中断" }, 2600);
+        flashIsland({ mode: "error", label: "刚刚断线了" }, 2600);
         notify(msg, "err");
         setMessages(prev =>
           prev
@@ -673,7 +678,7 @@ export function App() {
       await api.saveSettings({ WB_TTS_ENABLED: next ? "1" : "0" });
       setTtsEnabled(next);
       if (!next) audio.stop();
-      notify(next ? "语音朗读已开启" : "语音朗读已关闭", "ok");
+      notify(next ? "已开启她的声音" : "已静音", "ok");
     } catch (err) {
       notify(err instanceof Error ? err.message : "切换失败", "err");
     }
@@ -692,9 +697,39 @@ export function App() {
       a.download = "old-acquaintance-export.zip";
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      notify("V2 数据备份已开始下载", "ok");
+      notify("数据备份已开始下载", "ok");
     } catch (err) {
       notify(err instanceof Error ? err.message : "导出失败", "err");
+    }
+  }
+
+  async function handleAudit() {
+    if (demo) {
+      notify("演示模式：5 条回忆全部健康", "ok");
+      return;
+    }
+    try {
+      await loadWorkspace(memFilterRef.current);
+      notify("离线体检已完成", "ok");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "体检失败", "err");
+    }
+  }
+
+  async function handleClearChat() {
+    if (demo) {
+      notify("演示模式下为只读", "err");
+      return;
+    }
+    try {
+      revokeAllPreviewUrls();
+      setAttachments([]);
+      await api.clearChat();
+      await loadWorkspace(memFilterRef.current);
+      setView("chat");
+      notify("已清空聊天记录，可以重新开始聊啦", "ok");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "清空失败", "err");
     }
   }
 
@@ -716,7 +751,7 @@ export function App() {
 
       {booting && !authenticated ? (
         <div className="sunlit-canvas flex min-h-screen items-center justify-center">
-          <p className="font-serif text-sm tracking-[0.2em] text-muted">连接旧识中…</p>
+          <p className="font-serif text-sm tracking-[0.2em] text-muted">推窗稍候…</p>
         </div>
       ) : !authenticated && !health ? (
         <div className="sunlit-canvas flex h-full w-full items-center justify-center overflow-y-auto px-4 py-12">
@@ -731,7 +766,7 @@ export function App() {
             </div>
             <h1 className="font-serif text-2xl tracking-[0.08em] text-ink">无法连接到旧识后端</h1>
             <p className="mt-2.5 text-xs leading-6 text-muted">
-              请确认本地后端服务已经启动，或先进入离线演示模式体验「晴日青釉」界面。
+              请确认本地服务已经启动，或先进入离线演示模式看看「晴日青釉」的界面。
             </p>
             <div className="mt-6 flex flex-col gap-2.5 sm:flex-row">
               <button
@@ -768,36 +803,31 @@ export function App() {
         />
       ) : (
         <div className="sunlit-canvas relative h-screen w-screen overflow-hidden">
-          {/* 顶部中央灵动岛 */}
+          {/* 顶部中央单弹簧灵动岛 */}
           <DynamicIsland
             kernelName={kernelName}
+            avatarSrc={avatarSrc}
             status={islandStatus}
             ttsEnabled={ttsEnabled}
-            demo={demo}
             onToggleTts={() => void handleToggleTts()}
             onOpenSearch={() => setSearchOpen(true)}
-            onOpenSessions={() => setSessionsOpen(true)}
             onOpenSettings={() => setSettingsOpen(true)}
             onReplaySplash={() => setShowSplash(true)}
-            onLogout={() => void handleLogout()}
           />
 
-          {/* 左侧悬浮液态玻璃导航胶囊 */}
+          {/* 左侧悬浮液态玻璃 3-Tab 导航胶囊 */}
           <FloatingNav
             active={view}
             loopsCount={stateData?.open_loops.length || 0}
-            worldCount={stateData?.world.length || 0}
-            hasIssues={Boolean(stateData?.memory_issues.length)}
-            userLabel={userLabel}
-            demo={demo}
+            avatarSrc={avatarSrc}
+            kernelName={kernelName}
             onSelect={next => {
               setView(next);
               if (next === "memory" && !demo) void loadMemories(memFilterRef.current);
             }}
-            onLogout={() => void handleLogout()}
           />
 
-          {/* 主视图区域 */}
+          {/* 主视图区域（聊天 / 回忆 / 她） */}
           <main className="h-full w-full">
             <AnimatePresence mode="wait">
               {view === "chat" && (
@@ -813,6 +843,9 @@ export function App() {
                     messages={messages}
                     sending={sending}
                     demo={demo}
+                    avatarSrc={avatarSrc}
+                    kernelName={kernelName}
+                    greeting={stateData?.kernel.greeting || ""}
                     draft={draft}
                     onDraftChange={setDraft}
                     attachments={attachments}
@@ -830,12 +863,12 @@ export function App() {
                         setMessages(prev => prev.filter(m => m.seq !== seq));
                         const st = await api.state().catch(() => null);
                         if (st) setStateData(st);
-                        notify("已删除消息", "ok");
+                        notify("已删掉这条消息", "ok");
                       } catch (err) {
-                        notify(err instanceof Error ? err.message : "删除消息失败", "err");
+                        notify(err instanceof Error ? err.message : "删除失败", "err");
                       }
                     }}
-                    onOpenFeedback={() => setFeedbackOpen(true)}
+                    onOpenProfile={() => setView("kernel")}
                     onCopy={handleCopyText}
                   />
                 </motion.div>
@@ -867,9 +900,9 @@ export function App() {
                       try {
                         await api.createLoop(topic, summary);
                         await loadWorkspace(memFilterRef.current);
-                        notify("已挂起话头", "ok");
+                        notify("已记下来啦", "ok");
                       } catch (err) {
-                        notify(err instanceof Error ? err.message : "挂起话头失败", "err");
+                        notify(err instanceof Error ? err.message : "记下来失败", "err");
                         throw err;
                       }
                     }}
@@ -878,9 +911,9 @@ export function App() {
                       try {
                         await api.closeLoop(id);
                         await loadWorkspace(memFilterRef.current);
-                        notify("话头已结案", "ok");
+                        notify("办完啦", "ok");
                       } catch (err) {
-                        notify(err instanceof Error ? err.message : "结案失败", "err");
+                        notify(err instanceof Error ? err.message : "操作失败", "err");
                       }
                     }}
                     onAddMemory={async (text, kind) => {
@@ -891,9 +924,9 @@ export function App() {
                       try {
                         await api.addMemory(text, kind);
                         await loadWorkspace(memFilterRef.current);
-                        notify("已写入长期记忆", "ok");
+                        notify("已记进回忆里", "ok");
                       } catch (err) {
-                        notify(err instanceof Error ? err.message : "写入记忆失败", "err");
+                        notify(err instanceof Error ? err.message : "记下来失败", "err");
                         throw err;
                       }
                     }}
@@ -902,36 +935,12 @@ export function App() {
                       try {
                         await api.deleteMemory(id);
                         await loadWorkspace(memFilterRef.current);
-                        notify("已归档移除", "ok");
+                        notify("已忘掉这条", "ok");
                       } catch (err) {
-                        notify(err instanceof Error ? err.message : "移除记忆失败", "err");
+                        notify(err instanceof Error ? err.message : "操作失败", "err");
                       }
                     }}
-                    onAudit={async () => {
-                      if (demo) return notify("演示模式：5 条记忆全部健康", "ok");
-                      try {
-                        await loadWorkspace(memFilterRef.current);
-                        notify("离线体检已完成", "ok");
-                      } catch (err) {
-                        notify(err instanceof Error ? err.message : "体检失败", "err");
-                      }
-                    }}
-                  />
-                </motion.div>
-              )}
-
-              {view === "world" && (
-                <motion.div
-                  key="view-world"
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.2 }}
-                  className="h-full w-full"
-                >
-                  <WorldView
-                    entries={stateData?.world || []}
-                    onAdd={async payload => {
+                    onAddWorld={async payload => {
                       if (demo) {
                         notify("演示模式下为只读", "err");
                         throw new Error("readonly");
@@ -939,20 +948,20 @@ export function App() {
                       try {
                         await api.worldAdd(payload);
                         await loadWorkspace(memFilterRef.current);
-                        notify("世界书已添加", "ok");
+                        notify("已写进共同小本本", "ok");
                       } catch (err) {
-                        notify(err instanceof Error ? err.message : "添加世界书失败", "err");
+                        notify(err instanceof Error ? err.message : "添加失败", "err");
                         throw err;
                       }
                     }}
-                    onDelete={async id => {
+                    onDeleteWorld={async id => {
                       if (demo) return notify("演示模式下为只读", "err");
                       try {
                         await api.worldDelete(id);
                         await loadWorkspace(memFilterRef.current);
-                        notify("世界书条目已删除", "ok");
+                        notify("已从本本里删掉", "ok");
                       } catch (err) {
-                        notify(err instanceof Error ? err.message : "删除条目失败", "err");
+                        notify(err instanceof Error ? err.message : "删除失败", "err");
                       }
                     }}
                   />
@@ -971,15 +980,31 @@ export function App() {
                   <KernelView
                     stateData={stateData}
                     avatarSrc={avatarSrc}
+                    demo={demo}
+                    ttsEnabled={ttsEnabled}
                     clientLocation={clientLocation}
                     onSaveKernel={async payload => {
                       if (demo) return notify("演示模式下为只读", "err");
                       try {
                         await api.updateKernel(payload);
                         await loadWorkspace(memFilterRef.current);
-                        notify("极简内核已保存", "ok");
+                        notify("她的档案已保存", "ok");
                       } catch (err) {
-                        notify(err instanceof Error ? err.message : "保存内核失败", "err");
+                        notify(err instanceof Error ? err.message : "保存失败", "err");
+                      }
+                    }}
+                    onParseCard={async rawText => {
+                      if (demo) {
+                        notify("演示模式下为只读", "err");
+                        throw new Error("readonly");
+                      }
+                      try {
+                        const res = await api.parseKernelCard(rawText);
+                        notify("整理好了，预览微调后点保存生效", "ok");
+                        return res;
+                      } catch (err) {
+                        notify(err instanceof Error ? err.message : "整理人设失败", "err");
+                        throw err;
                       }
                     }}
                     onUploadAvatar={async file => {
@@ -987,92 +1012,57 @@ export function App() {
                       try {
                         await api.uploadAvatar(file);
                         await loadAvatar();
-                        notify("头像已更新", "ok");
+                        notify("头像已换好", "ok");
                       } catch (err) {
                         notify(err instanceof Error ? err.message : "上传头像失败", "err");
                       }
                     }}
+                    onToggleTts={() => void handleToggleTts()}
                     onRequestLocation={handleRequestLocation}
                     onOpenSettings={() => setSettingsOpen(true)}
-                    onExportZip={handleExportZip}
                   />
                 </motion.div>
               )}
             </AnimatePresence>
           </main>
 
-          {/* 全局弹窗 */}
+          {/* 全局弹窗：二级设置（3 分页）、翻聊天记录、旧数据接管 */}
           <SettingsModal
             open={settingsOpen}
             demo={demo}
+            authRequired={Boolean(health?.auth_required)}
+            userLabel={userLabel}
+            legacyAvailable={legacyAvailable}
+            stateData={stateData}
             api={api}
             onClose={() => setSettingsOpen(false)}
             onSaved={() => loadWorkspace(memFilterRef.current)}
+            onAudit={handleAudit}
+            onExportZip={handleExportZip}
+            onClearChat={handleClearChat}
+            onOpenLegacy={() => setLegacyOpen(true)}
+            onSubmitFeedback={async note => {
+              if (demo) {
+                notify("演示模式下不会写入本地文件", "err");
+                throw new Error("readonly");
+              }
+              const res = await api.feedback(note);
+              notify(res.output || "反馈已记下来", "ok");
+            }}
+            onLogout={handleLogout}
             onExitDemo={() => {
               setSettingsOpen(false);
               void handleLogout();
             }}
             onNotify={(m, t) => notify(m, t)}
           />
-          <SessionsModal
-            open={sessionsOpen}
-            demo={demo}
-            sessions={stateData?.sessions.items || []}
-            currentId={stateData?.sessions.current || "default"}
-            onClose={() => setSessionsOpen(false)}
-            onNotify={(m, t) => notify(m, t)}
-            onCreate={async title => {
-              revokeAllPreviewUrls();
-              setAttachments([]);
-              await api.createSession(title);
-              await loadWorkspace(memFilterRef.current);
-              setView("chat");
-              notify("已开启新会话", "ok");
-            }}
-            onSelect={async id => {
-              revokeAllPreviewUrls();
-              setAttachments([]);
-              const res = await api.selectSession(id);
-              setMessages(toDisplayMessages(res.messages || []));
-              await loadWorkspace(memFilterRef.current);
-              setView("chat");
-            }}
-            onDelete={async id => {
-              revokeAllPreviewUrls();
-              setAttachments([]);
-              const res = await api.deleteSession(id);
-              setMessages(toDisplayMessages(res.messages || []));
-              await loadWorkspace(memFilterRef.current);
-              notify("会话已删除", "ok");
-            }}
-          />
           <SearchModal
             open={searchOpen}
             demo={demo}
+            kernelName={kernelName}
             api={api}
             onClose={() => setSearchOpen(false)}
             onNotify={(m, t) => notify(m, t)}
-            onJumpSession={async id => {
-              revokeAllPreviewUrls();
-              setAttachments([]);
-              const res = await api.selectSession(id);
-              setMessages(toDisplayMessages(res.messages || []));
-              await loadWorkspace(memFilterRef.current);
-              setView("chat");
-            }}
-          />
-          <FeedbackModal
-            open={feedbackOpen}
-            onClose={() => setFeedbackOpen(false)}
-            onNotify={(m, t) => notify(m, t)}
-            onSubmit={async note => {
-              if (demo) {
-                notify("演示模式下不会写入本地文件", "err");
-                throw new Error("readonly");
-              }
-              const res = await api.feedback(note);
-              notify(res.output || "反馈已记录", "ok");
-            }}
           />
           <LegacyClaimModal
             open={legacyOpen}
@@ -1080,8 +1070,9 @@ export function App() {
             onNotify={(m, t) => notify(m, t)}
             onClaim={async () => {
               await api.claimLegacy();
+              setLegacyAvailable(false);
               await loadWorkspace(memFilterRef.current);
-              notify("历史记忆已无损接管", "ok");
+              notify("历史回忆已无损接管", "ok");
             }}
           />
         </div>

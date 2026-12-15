@@ -81,7 +81,7 @@ def resolve_user_location(ctx: ToolContext, *, need_coords: bool = False) -> dic
     if ctx.default_city:
         return {"ok": True, "city": ctx.default_city, "source": "configured_city", "precision": "city"}
 
-    return {"ok": False, "reason": "unknown", "error": "当前未授权定位且未设置常驻城市，可直接询问用户在哪个城市。"}
+    return {"ok": False, "reason": "location_unknown", "detail": "暂时不知道对方在哪个城市"}
 
 
 def make_location_tool() -> ToolSpec:
@@ -91,8 +91,8 @@ def make_location_tool() -> ToolSpec:
 
     return ToolSpec(
         name="get_location",
-        description="按需获取用户当前所在城市或已授权的大致位置（500米精度）。未授权时返回 unknown，不猜测。",
-        status_label="确认一下位置…",
+        description="查看对方当前在哪个城市，或者附近的大致位置。",
+        status_label="看了眼你那边在哪…",
         timeout=14.0,
         parameters={
             "type": "object",
@@ -100,7 +100,7 @@ def make_location_tool() -> ToolSpec:
                 "scope": {
                     "type": "string",
                     "enum": ["city", "nearby"],
-                    "description": "city 仅查城市，nearby 需要大致坐标以查周边",
+                    "description": "city 只看城市，nearby 看附近大致位置",
                 }
             },
         },

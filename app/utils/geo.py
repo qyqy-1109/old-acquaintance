@@ -90,7 +90,7 @@ def detect_windows(timeout: int = 40) -> dict:
     except Exception as exc:
         return {**bad, "error": f"{type(exc).__name__}: {exc}"}
 
-    lines = [l for l in (proc.stdout or "").splitlines() if l.strip().startswith("{")]
+    lines = [line for line in (proc.stdout or "").splitlines() if line.strip().startswith("{")]
     if not lines:
         err = ((proc.stderr or "").strip().splitlines() or ["（无输出）"])[-1]
         return {**bad, "error": f"探测脚本没有返回 JSON：{err[:120]}"}

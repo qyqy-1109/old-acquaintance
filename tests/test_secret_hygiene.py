@@ -9,7 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
 from app import config
-from app.domain.kernel import KernelStore
+from app.domain.kernel import DEFAULT_KERNEL, KernelStore
 from app.utils import settings_store, weather
 
 
@@ -27,7 +27,7 @@ class SecretHygieneTests(unittest.TestCase):
             path = Path(directory) / "kernel.json"
             path.write_text("{broken json", encoding="utf-8")
             store = KernelStore(directory)
-            self.assertEqual(store.name, "旧识")
+            self.assertEqual(store.name, DEFAULT_KERNEL["name"])
             self.assertTrue(any(Path(directory).glob("kernel.json.corrupt.*")))
 
     def test_weather_failure_degrades_with_warning_without_raising(self):

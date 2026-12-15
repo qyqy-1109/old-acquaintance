@@ -151,10 +151,10 @@ def _extract_video_frames(path: str, *, max_frames: int) -> tuple[list[str], flo
     """使用 ffmpeg 均匀抽取关键帧（JPEG base64 data URLs）。"""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
-        return [], None, "本机未安装 ffmpeg，暂时无法对视频抽帧"
+        return [], None, "视频画面暂时打不开"
     duration = _probe_video_duration(path)
     if duration is not None and duration > config.VIDEO_MAX_DURATION_SEC:
-        return [], duration, f"视频时长 {duration:.0f}s 超过上限（{config.VIDEO_MAX_DURATION_SEC}s）"
+        return [], duration, f"视频太长了（约 {duration:.0f} 秒），超出可查看时长"
 
     count = max(1, min(int(max_frames or 6), 12))
     fps_expr = f"{count / max(duration, 2.0):.4f}" if duration else "0.5"
@@ -174,9 +174,9 @@ def _extract_video_frames(path: str, *, max_frames: int) -> tuple[list[str], flo
         try:
             subprocess.run(cmd, capture_output=True, timeout=20, check=False)
         except subprocess.TimeoutExpired:
-            return [], duration, "视频抽帧超时"
-        except Exception as exc:
-            return [], duration, f"视频抽帧失败：{type(exc).__name__}"
+            return [], duration, "读取视频画面超时"
+        except Exception:
+            return [], duration, "视频画面暂时读取失败"
 
         files = sorted(
             os.path.join(tmpdir, name)
@@ -184,7 +184,7 @@ def _extract_video_frames(path: str, *, max_frames: int) -> tuple[list[str], flo
             if name.endswith(".jpg")
         )[:count]
         if not files:
-            return [], duration, "未能从该视频中提取到有效画面帧"
+            return [], duration, "没能从视频里截到有效画面"
         return [_b64_data_url(p, "image/jpeg") for p in files], duration, ""
 
 
@@ -438,33 +438,33 @@ def make_view_image_tool() -> ToolSpec:
         media_id = str(args.get("media_id") or "").strip()
         focus = str(args.get("focus") or "").strip()
         if not media_id:
-            return {"ok": False, "error": "缺少图片 media_id"}
+            return {"ok": False, "reason": "missing_media_id", "detail": "缺少图片编号"}
         if ctx.media_store is None:
-            return {"ok": False, "error": "媒体存储未就绪"}
+            return {"ok": False, "reason": "media_unavailable", "detail": "图片暂时打不开"}
         item = ctx.media_store.get(media_id)
         if not item or item.get("kind") != "image":
-            return {"ok": False, "error": f"找不到图片附件 {media_id}"}
+            return {"ok": False, "reason": "image_not_found", "detail": "找不到这张图片"}
         if ctx.vision_call is None:
-            return {"ok": False, "error": "尚未配置独立视觉模型（WB_VISION_API_KEY / BASE_URL / MODEL），无法查看图片。"}
+            return {"ok": False, "reason": "vision_unavailable", "detail": "图片暂时打不开"}
         data_url = _b64_data_url(item["path"], item.get("mime") or "image/jpeg")
-        prompt = "请客观、简洁地描述这张图片里的主要内容、文字与细节。"
+        prompt = "请自然清晰地描述这张图片里的画面内容、整体氛围、值得留意的细节和图里的文字，方便聊天时自然接话。"
         if focus:
-            prompt += f" 重点关注：{focus}"
+            prompt += f" 特别留意一下：{focus}"
         summary = _ask_vision(ctx, prompt, [data_url])
         if not summary:
-            return {"ok": False, "error": "视觉模型未返回有效描述"}
+            return {"ok": False, "reason": "vision_failed", "detail": "图片暂时没看清"}
         return {"ok": True, "media_id": media_id, "filename": item.get("filename", ""), "description": summary}
 
     return ToolSpec(
         name="view_image",
-        description="按需查看用户上传的图片附件，返回客观画面内容描述。",
-        status_label="看一下图片…",
+        description="看对方发来的图片，了解画面里有什么。",
+        status_label="端详这张图…",
         timeout=20.0,
         parameters={
             "type": "object",
             "properties": {
-                "media_id": {"type": "string", "description": "用户消息附件里的图片 media_id"},
-                "focus": {"type": "string", "description": "希望重点关注的细节（可选）"},
+                "media_id": {"type": "string", "description": "图片附件的 id"},
+                "focus": {"type": "string", "description": "想特别留意的细节（可选）"},
             },
             "required": ["media_id"],
         },
@@ -477,7 +477,7 @@ def make_watch_video_tool() -> ToolSpec:
         source = str(args.get("source") or "").strip()
         focus = str(args.get("focus") or "").strip()
         if not source:
-            return {"ok": False, "error": "缺少视频 source（本地附件 media_id 或公开视频 URL）"}
+            return {"ok": False, "reason": "missing_source", "detail": "缺少视频来源"}
 
         # 路径 A：公开视频链接
         if source.startswith(("http://", "https://")):
@@ -488,7 +488,7 @@ def make_watch_video_tool() -> ToolSpec:
                     if "安全策略拦截" in resolved_or_why
                     else f"链接被安全策略拦截：{resolved_or_why}"
                 )
-                return {"ok": False, "error": err_msg}
+                return {"ok": False, "reason": "unsafe_url", "error": err_msg, "detail": "这个链接打不开"}
             safe_url = resolved_or_why
             meta = _fetch_url_via_ytdlp(safe_url)
             meta_source = "yt-dlp"
@@ -496,8 +496,8 @@ def make_watch_video_tool() -> ToolSpec:
                 meta_source = "webpage"
                 try:
                     meta = _fetch_url_metadata(safe_url)
-                except Exception as exc:
-                    return {"ok": False, "error": f"读取视频链接失败：{type(exc).__name__}"}
+                except Exception:
+                    return {"ok": False, "reason": "fetch_failed", "detail": "视频链接暂时打不开"}
 
             dur = _safe_float(meta.get("duration"))
             result: dict[str, Any] = {
@@ -523,82 +523,69 @@ def make_watch_video_tool() -> ToolSpec:
 
             if frames and ctx.vision_call is not None:
                 prompt = (
-                    f"以下是一段按时间顺序从视频《{result['title']}》中均匀抽取的 {len(frames)} 帧画面。"
-                    "请客观总结视频的主要内容、画面变化和关键信息。"
+                    f"这是视频《{result['title']}》按时间顺序截取的 {len(frames)} 帧画面。"
+                    "请自然连贯地描述视频里的画面、氛围、变化和关键信息，方便聊天时接话。"
                 )
                 if focus:
-                    prompt += f" 重点关注：{focus}"
+                    prompt += f" 特别留意一下：{focus}"
                 visual_summary = _ask_vision(ctx, prompt, frames)
                 if visual_summary:
                     result["visual_summary"] = visual_summary
                     result["frames_analyzed"] = len(frames)
                     return result
-                result["note"] = "已抽取视频画面帧，但视觉模型调用失败或未返回有效描述；仅提供标题与简介元数据，回答时请如实说明不要脑补画面。"
+                result["visual_scope"] = "metadata_only"
+                result["detail"] = "只看到了标题和简介，视频画面暂时没加载出来"
                 return result
 
             # 尝试封面图分析（先规范化相对/协议相对 URL 并做 SSRF 校验）
             thumb_raw = str(meta.get("thumbnail_url") or "").strip()
             thumb_summary = ""
-            thumb_failed = False
             if thumb_raw and ctx.vision_call is not None:
                 thumb = urllib.parse.urljoin(safe_url, thumb_raw)
                 ok_thumb, _ = is_safe_public_url(thumb)
                 if ok_thumb:
-                    prompt = f"这是视频《{result['title']}》的封面图，请简要描述画面内容。"
+                    prompt = f"这是视频《{result['title']}》的封面图，请自然描述画面内容和氛围。"
                     if focus:
-                        prompt += f" 重点关注：{focus}"
+                        prompt += f" 特别留意一下：{focus}"
                     thumb_summary = _ask_vision(ctx, prompt, [thumb])
                     if thumb_summary:
                         result["thumbnail_summary"] = thumb_summary
-                    else:
-                        thumb_failed = True
 
-            if ctx.vision_call is None:
-                result["note"] = "尚未配置独立视觉模型（WB_VISION_*），仅获取到视频链接的标题与简介元数据，未观看画面，回答时请如实说明。"
-            elif not has_ffmpeg:
-                if thumb_summary:
-                    result["note"] = "本机未安装 ffmpeg，无法逐帧观看；仅解析了视频标题/简介与封面图，回答时请如实边界，不要脑补未看到的片段。"
-                elif thumb_failed:
-                    result["note"] = "本机未安装 ffmpeg 且封面图视觉模型调用失败，仅获取到视频标题与简介元数据，回答时请如实说明。"
-                else:
-                    result["note"] = "本机未安装 ffmpeg，无法对视频抽帧，仅获取到视频标题与简介元数据，回答时请如实说明。"
-            elif thumb_summary:
-                result["note"] = "仅解析了视频标题/简介与封面（未逐帧观看），回答时请如实边界，不要脑补未看到的片段。"
-            elif thumb_failed:
-                result["note"] = "视觉模型调用失败，未能分析视频画面或封面，仅获取到视频标题与简介元数据，回答时请如实说明。"
+            if thumb_summary:
+                result["visual_scope"] = "thumbnail_only"
+                result["detail"] = "只看到了标题、简介和封面图，没看到完整视频画面"
             else:
-                result["note"] = "仅获取到视频链接的标题与简介元数据，未逐帧观看画面，回答时请如实说明。"
+                result["visual_scope"] = "metadata_only"
+                result["detail"] = "只看到了标题和简介，没看到视频画面"
             return result
 
         # 路径 B：本地上传的短视频 media_id
         if ctx.media_store is None:
-            return {"ok": False, "error": "媒体存储未就绪"}
+            return {"ok": False, "reason": "media_unavailable", "detail": "视频暂时打不开"}
         item = ctx.media_store.get(source)
         if not item or item.get("kind") != "video":
-            return {"ok": False, "error": f"找不到视频附件 {source}"}
+            return {"ok": False, "reason": "video_not_found", "detail": "找不到这段视频"}
         if ctx.vision_call is None:
-            return {
-                "ok": False,
-                "error": "尚未配置独立视觉模型（WB_VISION_API_KEY / BASE_URL / MODEL），暂时无法观看视频画面。",
-            }
+            return {"ok": False, "reason": "vision_unavailable", "detail": "视频画面暂时打不开"}
 
         frames, duration, err = _extract_video_frames(item["path"], max_frames=config.VIDEO_MAX_FRAMES)
         if not frames:
             return {
                 "ok": False,
+                "reason": "frames_unavailable",
                 "filename": item.get("filename", ""),
                 "duration": duration,
-                "error": err or "无法从视频中抽取画面帧",
+                "detail": err or "视频画面暂时打不开",
             }
         prompt = (
-            f"以下是一段用户上传的短视频（文件名 {item.get('filename', '')}）按时间顺序均匀抽取的 "
-            f"{len(frames)} 帧画面。请客观、连贯地概括画面里发生了什么、人物/物体和关键细节。"
+            f"这是对方发来的一段短视频按时间顺序截取的 {len(frames)} 帧画面。"
+            "请自然连贯地描述画面里发生了什么、氛围和有趣或关键的细节，方便聊天时接话。"
         )
         if focus:
-            prompt += f" 重点关注：{focus}"
+            prompt += f" 特别留意一下：{focus}"
         summary = _ask_vision(ctx, prompt, frames)
         if not summary:
-            return {"ok": False, "error": "视觉模型未返回有效描述"}
+            return {"ok": False, "reason": "vision_failed", "detail": "视频画面暂时没看清"}
         return {
             "ok": True,
             "source_type": "upload",
@@ -611,14 +598,14 @@ def make_watch_video_tool() -> ToolSpec:
 
     return ToolSpec(
         name="watch_video",
-        description="按需观看用户上传的短视频附件（传入 media_id）或公开视频链接（传入 http/https URL），返回客观画面与内容摘要。",
-        status_label="看一下视频…",
+        description="看对方发来的短视频或视频链接，了解里面的画面和内容。",
+        status_label="在看你发的视频…",
         timeout=28.0,
         parameters={
             "type": "object",
             "properties": {
-                "source": {"type": "string", "description": "本地视频附件的 media_id 或公开视频 URL"},
-                "focus": {"type": "string", "description": "希望重点关注的问题或细节（可选）"},
+                "source": {"type": "string", "description": "本地视频附件的 id 或公开视频链接"},
+                "focus": {"type": "string", "description": "想特别留意的地方（可选）"},
             },
             "required": ["source"],
         },

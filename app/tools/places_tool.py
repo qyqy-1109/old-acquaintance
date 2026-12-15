@@ -21,7 +21,7 @@ def make_places_tool() -> ToolSpec:
     def _handle(args: dict, ctx: ToolContext) -> dict:
         query = str(args.get("query") or "").strip()
         if not query:
-            return {"ok": False, "error": "缺少地点搜索词 query"}
+            return {"ok": False, "reason": "missing_query", "detail": "没写想找什么地方"}
         city = str(args.get("city") or "").strip()
         radius = max(300, min(20000, _safe_int(args.get("radius_m"), places.DEFAULT_RADIUS)))
 
@@ -33,7 +33,7 @@ def make_places_tool() -> ToolSpec:
                     float(loc["lat"]), float(loc["lon"]), query, ctx.amap_key, radius=radius
                 )
                 if hits is None:
-                    return {"ok": False, "error": "周边地点检索服务暂时不可用，请稍后再试。"}
+                    return {"ok": False, "reason": "places_unavailable", "detail": "附近地点暂时查不到"}
                 return {
                     "ok": True,
                     "mode": "nearby",
@@ -45,11 +45,11 @@ def make_places_tool() -> ToolSpec:
             city = str(loc.get("city") or "").strip()
 
         if not city:
-            return {"ok": False, "error": "当前未获取位置也未指定城市，无法检索地点，请询问用户在哪个城市。"}
+            return {"ok": False, "reason": "city_unknown", "detail": "还不知道在哪个城市"}
 
         hits = places.search_city(city, query, ctx.amap_key)
         if hits is None:
-            return {"ok": False, "error": "城市地点检索服务暂时不可用，请稍后再试。"}
+            return {"ok": False, "reason": "places_unavailable", "detail": "地点信息暂时查不到"}
         return {
             "ok": True,
             "mode": "city",
@@ -61,15 +61,15 @@ def make_places_tool() -> ToolSpec:
 
     return ToolSpec(
         name="search_places",
-        description="按需检索用户附近或指定城市的真实地点（餐厅、咖啡馆、公园、书店、药店等）。只返回真实查到的 POI。",
-        status_label="查一下附近…",
+        description="找对方附近或某个城市里的真实去处，比如餐厅、咖啡馆、公园、书店、药店。",
+        status_label="看了眼附近的好去处…",
         timeout=7.0,
         parameters={
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "要找的地点或类型，如「清淡粤菜」「24小时药店」「安静书店」"},
-                "city": {"type": "string", "description": "目标城市名；查用户附近时留空"},
-                "radius_m": {"type": "integer", "description": f"周边搜索半径（米），默认 {places.DEFAULT_RADIUS}"},
+                "query": {"type": "string", "description": "想找的地方或类型，比如「清淡粤菜」「24小时药店」「安静书店」"},
+                "city": {"type": "string", "description": "想查的城市名；找对方附近时留空"},
+                "radius_m": {"type": "integer", "description": f"附近搜索范围（米），默认 {places.DEFAULT_RADIUS}"},
             },
             "required": ["query"],
         },

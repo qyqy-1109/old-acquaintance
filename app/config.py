@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from typing import Callable
 from urllib.parse import unquote
@@ -59,6 +60,27 @@ def _env_int(name: str, default: int, *, low: int | None = None, high: int | Non
     return val
 
 
+def _env_float(
+    name: str,
+    default: float,
+    *,
+    low: float | None = None,
+    high: float | None = None,
+) -> float:
+    raw = os.environ.get(name)
+    try:
+        val = float(raw) if (raw is not None and raw != "") else default
+        if not math.isfinite(val):
+            val = default
+    except (TypeError, ValueError):
+        val = default
+    if low is not None:
+        val = max(low, val)
+    if high is not None:
+        val = min(high, val)
+    return val
+
+
 _WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
 _WINDOWS_RESERVED_NAMES.update(
     f"{prefix}{number}"
@@ -104,6 +126,8 @@ EMBED_BASE_URL = ""
 CHAT_API_KEY = ""
 CHAT_BASE_URL = ""
 CHAT_NO_THINK = CHAT_NO_THINK_DEFAULT
+CHAT_TEMPERATURE = 0.88
+CHAT_TOP_P = 0.92
 MODEL = ""
 EMBED_MODEL = ""
 EMBED_DIMENSIONS = 2048
@@ -125,6 +149,7 @@ GEO_LOCAL_ENABLED = False
 def _refresh_runtime_vars() -> None:
     """从当前环境变量与 settings_store.DEFAULTS 刷新所有运行期配置常量。"""
     global API_KEY, BASE_URL, CHAT_API_KEY, CHAT_BASE_URL, CHAT_NO_THINK
+    global CHAT_TEMPERATURE, CHAT_TOP_P
     global EMBED_API_KEY, EMBED_BASE_URL, MODEL, EMBED_MODEL, EMBED_DIMENSIONS, EXTRACT_MODEL
     global VISION_API_KEY, VISION_BASE_URL, VISION_MODEL
     global TTS_ENABLED, TTS_WS_URL, TTS_API_KEY, TTS_MODEL, TTS_VOICE
@@ -142,6 +167,8 @@ def _refresh_runtime_vars() -> None:
     CHAT_API_KEY = os.environ.get("WB_CHAT_API_KEY") or ""
     CHAT_BASE_URL = os.environ.get("WB_CHAT_BASE_URL") or BASE_URL
     CHAT_NO_THINK = os.environ.get("WB_CHAT_NO_THINK", defaults["WB_CHAT_NO_THINK"])
+    CHAT_TEMPERATURE = _env_float("WB_CHAT_TEMPERATURE", 0.88, low=0.0, high=2.0)
+    CHAT_TOP_P = _env_float("WB_CHAT_TOP_P", 0.92, low=0.0, high=1.0)
     MODEL = os.environ.get("WB_MODEL") or defaults["WB_MODEL"]
     EMBED_MODEL = os.environ.get("WB_EMBED_MODEL") or defaults["WB_EMBED_MODEL"]
     EMBED_DIMENSIONS = _env_int("WB_EMBED_DIMENSIONS", int(defaults["WB_EMBED_DIMENSIONS"]), low=0)
@@ -176,7 +203,10 @@ HALF_LIFE_DAYS = 30
 SUMMARIZE_EVERY = 6
 
 # ===== 语音合成附加参数 =====
-TTS_INSTRUCTION = os.environ.get("WB_TTS_INSTRUCTION") or "自然平和、像日常聊天那样说话，不夸张、不表演。"
+TTS_INSTRUCTION = (
+    os.environ.get("WB_TTS_INSTRUCTION")
+    or "像亲近的人日常聊天那样自然生动、带点真实语气起伏，不要播音腔或客服腔。"
+)
 TTS_MAX_CHARS = _env_int("WB_TTS_MAX_CHARS", 300, low=1)
 TTS_TIMEOUT = _env_int("WB_TTS_TIMEOUT", 30, low=1)
 

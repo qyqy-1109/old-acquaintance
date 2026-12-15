@@ -33,13 +33,37 @@ export interface SettingsStatus {
   defaults: Record<string, string>;
 }
 
+export interface VoiceSample {
+  user: string;
+  assistant: string;
+}
+
 export interface KernelSnapshot {
   name: string;
+  call_user: string;
+  user_call_me: string;
   core: string;
+  relationship: string;
   principles: string[];
+  voice_samples: VoiceSample[];
+  greeting: string;
   has_avatar: boolean;
   updated_at: number;
 }
+
+export type KernelUpdatePayload = Partial<
+  Pick<
+    KernelSnapshot,
+    | "name"
+    | "call_user"
+    | "user_call_me"
+    | "core"
+    | "relationship"
+    | "principles"
+    | "voice_samples"
+    | "greeting"
+  >
+>;
 
 export interface OpenLoopItem {
   id: number;
@@ -296,8 +320,17 @@ export class ApiClient {
     });
   }
 
-  updateKernel(payload: { name?: string; core?: string; principles?: string[] }) {
+  updateKernel(payload: KernelUpdatePayload) {
     return this.json<KernelSnapshot>("/api/kernel", { method: "PUT", body: payload });
+  }
+  parseKernelCard(rawText: string) {
+    return this.json<{ draft: Partial<KernelSnapshot>; source: "json" | "llm" }>("/api/kernel/parse", {
+      method: "POST",
+      body: { raw_text: rawText },
+    });
+  }
+  clearChat() {
+    return this.json<{ output: string }>("/api/clear", { method: "POST", body: {} });
   }
   async avatar(): Promise<Blob> {
     const res = await this.request("/api/kernel/avatar", { suppressAuth: true });

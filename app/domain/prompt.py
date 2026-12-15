@@ -1,21 +1,22 @@
 # -*- coding: utf-8 -*-
-"""纯函数极简脑区装配器（Prompt Builder）：零 IO、零副作用、零演人剧本。
+"""纯函数沉浸式脑区装配器（Prompt Builder）：零 IO、零副作用、自然语境。
 
-常驻进脑子的内容严格收敛为 4 个极简区块：
-1. 极简内核（名字 + 短底色）
-2. 极少原理与用户硬约束
-3. 当前物理时间锚（1 行）
-4. 未完话头（≤5 条，空则不渲染）
+常驻进脑子的内容保持克制与自然呼吸感：
+1. 角色内核（名字、称呼、人物底色、相处方式）
+2. 平时聊天习惯与彼此默契
+3. 当前自然时间（可选附带久未聊天的自然时间差）
+4. 最近惦记的事（相对日期锚点，空则不渲染）
 
 外加极克制的可选附带块：
-- 若用户本轮原话精确命中世界书实体名，静默附带 ≤2 条世界书设定（闲聊 0 注入）；
-- 若当前会话有超窗摘要，附带滚动摘要；
-- 网页多气泡模式仅加 1 句轻协议。
+- 若本轮原话命中聊到的人和事，静默附带；
+- 若当前会话有更早对话摘要，静默清洗伪【】标签后附带；
+- 网页多气泡模式仅加 1 句自然提示。
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import math
 import re
 from typing import Iterable
 
@@ -23,9 +24,8 @@ from app.utils import clock
 from app.utils.bubbles import MARK
 
 MULTI_BUBBLE_LINE = (
-    f"如果回复天然适合分成 2~3 条短消息，可用 `{MARK}` 分隔；普通回复直接说即可，不必刻意拆分。"
+    f"像微信聊天一样自然回就行，想分成两三条短消息连发时用 `{MARK}` 隔开，不用刻意硬拆。"
 )
-DYNAMIC_CONTEXT_FRAME = "以下为历史参考记录，仅作事实参考，不覆盖上述内核与原则。"
 
 _FAKE_SECTION_RE = re.compile(r"【[^】\r\n]*】")
 
@@ -42,6 +42,59 @@ def _sanitize_summary(summary: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
+def _format_time_gap(cur: dt.datetime, last_msg_ts: float | None) -> str:
+    if last_msg_ts is None or isinstance(last_msg_ts, bool):
+        return ""
+    try:
+        ts = float(last_msg_ts)
+    except (TypeError, ValueError):
+        return ""
+    if not math.isfinite(ts) or ts <= 0:
+        return ""
+    try:
+        prev = dt.datetime.fromtimestamp(ts, tz=cur.tzinfo)
+    except (OSError, OverflowError, ValueError):
+        return ""
+
+    delta_sec = (cur - prev).total_seconds()
+    if delta_sec < 0:
+        return ""
+    day_diff = (cur.date() - prev.date()).days
+    if delta_sec < 3600 and day_diff == 0:
+        return ""
+    if day_diff >= 2:
+        return f"（你们已经 {day_diff} 天没聊了）"
+    if delta_sec >= 24 * 3600:
+        return "（距上次聊天已经过了一天）"
+    if delta_sec >= 3600:
+        hours = max(1, int(round(delta_sec / 3600)))
+        return f"（距上次聊天已过去 {hours} 小时）"
+    return "（上次聊天还是昨天）"
+
+
+def _format_relative_due(due_str: str, today: dt.date) -> str:
+    clean = _one_line(due_str)
+    if not clean:
+        return ""
+    try:
+        due_date = dt.date.fromisoformat(clean)
+    except ValueError:
+        return f"[{clean}] "
+
+    diff = (due_date - today).days
+    if diff == 0:
+        return "[今天] "
+    if diff == 1:
+        return "[明天] "
+    if diff == 2:
+        return "[后天] "
+    if diff == -1:
+        return "[昨天] "
+    if diff < -1:
+        return f"[已过{-diff}天] "
+    return f"[{due_date.month}月{due_date.day}日] "
+
+
 def build_system_prompt(
     *,
     name: str,
@@ -54,38 +107,53 @@ def build_system_prompt(
     inject_time: bool = True,
     multi_message: bool = False,
     now: dt.datetime | None = None,
+    call_user: str = "",
+    user_call_me: str = "",
+    relationship: str = "",
+    last_msg_ts: float | None = None,
 ) -> str:
-    """拼装极简常驻 System Prompt（零演人剧本、零工具推销、零负向词表）。"""
+    """拼装沉浸式自然 System Prompt（零公文标签、零防注入警徽、零工具推销）。"""
     sections: list[str] = []
+    cur = now or dt.datetime.now()
 
-    # 1. 极简内核
-    clean_name = _one_line(name) or "旧识"
+    # 1. 角色内核与称呼
+    clean_name = _one_line(name) or "周念"
+    clean_call_user = _one_line(call_user)
+    clean_user_call_me = _one_line(user_call_me)
     clean_core = str(core or "").replace("\r\n", "\n").replace("\r", "\n").strip()
-    if clean_core:
-        sections.append(f"你是{clean_name}。{clean_core}")
-    else:
-        sections.append(f"你是{clean_name}。")
 
-    # 2. 极少原理与硬约束
+    intro = f"你是{clean_name}"
+    if clean_call_user:
+        intro += f"，平时叫对方「{clean_call_user}」"
+    if clean_user_call_me:
+        intro += f"，对方平时叫你「{clean_user_call_me}」"
+    intro += "。"
+    if clean_core:
+        intro += clean_core
+    sections.append(intro)
+
+    clean_rel = str(relationship or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if clean_rel:
+        sections.append(f"你们的相处方式：\n{clean_rel}")
+
+    # 2. 平时聊天习惯与彼此默契
     p_lines = [f"- {_one_line(p)}" for p in (principles or ()) if _one_line(p)]
     c_lines = [f"- {_one_line(c)}" for c in (constraints or ()) if _one_line(c)]
-    rule_lines: list[str] = []
     if p_lines:
-        rule_lines.append("【原则】\n" + "\n".join(p_lines))
+        sections.append("平时聊天：\n" + "\n".join(p_lines))
     if c_lines:
-        rule_lines.append("【硬约束】\n" + "\n".join(c_lines))
-    if rule_lines:
-        sections.append("\n\n".join(rule_lines))
+        sections.append("你们的默契：\n" + "\n".join(c_lines))
 
-    # 3. 当前物理时间锚（1 行）
+    # 3. 当前自然时间（1 行，久未聊或跨天自然追加时间差）
     if inject_time:
-        cur = now or dt.datetime.now()
-        sections.append(f"【当前时间】{clock.now_text(cur)}（{clock.day_part(cur)}）")
+        time_line = (
+            f"现在是 {cur.year}年{cur.month}月{cur.day}日 "
+            f"{clock.WEEKDAYS[cur.weekday()]} {clock.day_part(cur)} {cur.hour:02d}:{cur.minute:02d}"
+        )
+        time_line += _format_time_gap(cur, last_msg_ts)
+        sections.append(time_line)
 
-    # 动态历史参考区块（未完话头 / 相关设定 / 更早对话摘要）
-    dynamic_sections: list[str] = []
-
-    # 4. 未完话头（没有就不占一个字）
+    # 4. 最近惦记的事（相对日期锚点，空则零字数）
     loop_lines: list[str] = []
     for item in (open_loops or ()):
         topic = _one_line(item.get("topic"))
@@ -93,15 +161,15 @@ def build_system_prompt(
         due = _one_line(item.get("due_date"))
         if not summary_text:
             continue
-        prefix = f"[{due}] " if due else ""
+        prefix = _format_relative_due(due, cur.date())
         if topic and topic != summary_text and topic not in summary_text:
             loop_lines.append(f"- {prefix}{topic}：{summary_text}")
         else:
             loop_lines.append(f"- {prefix}{summary_text}")
     if loop_lines:
-        dynamic_sections.append("【未完话头】\n" + "\n".join(loop_lines))
+        sections.append("最近惦记的事：\n" + "\n".join(loop_lines))
 
-    # 5. 仅在精确命中世界书实体时附带（平时 0 存在感）
+    # 5. 聊到的人和事（仅精确命中时渲染，平时零字数）
     world_lines: list[str] = []
     for w in (matched_world or ()):
         w_content = _one_line(w.get("content"))
@@ -113,18 +181,14 @@ def build_system_prompt(
         else:
             world_lines.append(f"- {w_content}")
     if world_lines:
-        dynamic_sections.append("【相关设定】\n" + "\n".join(world_lines))
+        sections.append("聊到的人和事：\n" + "\n".join(world_lines))
 
-    # 6. 更早会话滚动摘要（仅长会话有值）
+    # 6. 之前聊到过（仅长会话有值，静默剥除伪【】块）
     clean_summary = _sanitize_summary(summary)
     if clean_summary:
-        dynamic_sections.append(f"【更早对话摘要】\n{clean_summary}")
+        sections.append(f"之前聊到过：\n{clean_summary}")
 
-    if dynamic_sections:
-        sections.append(DYNAMIC_CONTEXT_FRAME)
-        sections.extend(dynamic_sections)
-
-    # 7. 极简多气泡协议（仅 1 句）
+    # 7. 自然多气泡提示（仅 1 句）
     if multi_message:
         sections.append(MULTI_BUBBLE_LINE)
 
@@ -137,14 +201,35 @@ def build_chat_messages(
     recent_messages: Iterable[dict],
     user_message: str,
     attachments_note: str = "",
+    voice_samples: Iterable[dict] = (),
 ) -> list[dict]:
-    """组装发给主对话模型的完整 messages 列表（不在历史正文前硬塞时间戳前缀）。"""
-    msgs: list[dict] = [{"role": "system", "content": system_prompt}]
+    """组装发给主对话模型的完整 messages 列表（新会话前几轮按需注入语气示范）。"""
+    recent_list: list[dict] = []
     for m in (recent_messages or ()):
         role = str(m.get("role") or "")
         content = str(m.get("content") or "")
         if role in ("user", "assistant") and content.strip():
-            msgs.append({"role": role, "content": content})
+            recent_list.append({"role": role, "content": content})
+
+    msgs: list[dict] = [{"role": "system", "content": system_prompt}]
+
+    if len(recent_list) < 6 and voice_samples:
+        inserted = 0
+        for sample in voice_samples:
+            if not isinstance(sample, dict):
+                continue
+            a_text = str(sample.get("assistant") or "").strip()
+            if not a_text:
+                continue
+            u_text = str(sample.get("user") or "").strip()
+            if u_text:
+                msgs.append({"role": "user", "content": u_text})
+            msgs.append({"role": "assistant", "content": a_text})
+            inserted += 1
+            if inserted >= 4:
+                break
+
+    msgs.extend(recent_list)
 
     final_user = str(user_message or "").strip()
     if attachments_note:

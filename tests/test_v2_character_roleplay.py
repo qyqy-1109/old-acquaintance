@@ -1,0 +1,474 @@
+# -*- coding: utf-8 -*-
+"""V2.1 活生生角色陪伴回归单测：KernelStore、Prompt 拼装、按需工具挂载、角色卡导入与温柔记忆提炼。"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).parents[1]
+sys.path.insert(0, str(ROOT))
+
+from app import config
+from app.domain.extractor import EXTRACT_SYSTEM, SUMMARY_SYSTEM, MemoryExtractor
+from app.domain.kernel import KernelStore
+from app.domain.loops import OpenLoopStore
+from app.domain.memory import MemoryStore
+from app.domain.prompt import build_chat_messages, build_system_prompt
+from app.domain.world import WorldStore
+from app.main import app
+from app.services import auth, registry
+from app.services.chat_service import ChatService
+from app.services.llm import LLMRuntime
+from app.storage.db import Database
+
+VALID_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+VALID_MP4 = b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 24
+
+
+class KernelStoreRoleplayTests(unittest.TestCase):
+    def test_legacy_kernel_json_backward_compatibility(self):
+        with tempfile.TemporaryDirectory() as d:
+            legacy = {
+                "name": "知夏",
+                "core": "温柔、直接、喜欢傍晚散步。",
+                "principles": ["不编造事实", "像熟人聊天"],
+                "custom": True,
+                "updated_at": 1700000000.0,
+            }
+            (Path(d) / "kernel.json").write_text(json.dumps(legacy, ensure_ascii=False), encoding="utf-8")
+
+            kernel = KernelStore(d)
+            self.assertEqual(kernel.name, "知夏")
+            self.assertEqual(kernel.core, "温柔、直接、喜欢傍晚散步。")
+            self.assertEqual(kernel.principles, ["不编造事实", "像熟人聊天"])
+            self.assertEqual(kernel.call_user, "")
+            self.assertEqual(kernel.user_call_me, "")
+            self.assertEqual(kernel.relationship, "")
+            self.assertEqual(kernel.voice_samples, [])
+            self.assertEqual(kernel.greeting, "")
+
+    def test_new_fields_update_and_persistence(self):
+        with tempfile.TemporaryDirectory() as d:
+            kernel = KernelStore(d)
+            samples = [
+                {"user": "今天加班好累", "assistant": "辛苦啦阿澈，先歇会儿别看屏幕了"},
+                {"user": "晚饭吃什么", "assistant": "去楼下买热乎的馄饨吧"},
+            ]
+            snap = kernel.update(
+                name="林晚",
+                call_user="阿澈",
+                user_call_me="晚晚",
+                core="说话软软的但偶尔会小毒舌，喜欢雨天喝热拿铁。",
+                relationship="在一起两年的恋人，平时像老友也像家人。",
+                principles=["不端着讲道理", "难过时先抱抱"],
+                voice_samples=samples,
+                greeting="忙完啦？今天过得怎么样呀。",
+            )
+            self.assertEqual(snap["name"], "林晚")
+            self.assertEqual(snap["call_user"], "阿澈")
+            self.assertEqual(snap["user_call_me"], "晚晚")
+            self.assertEqual(snap["relationship"], "在一起两年的恋人，平时像老友也像家人。")
+            self.assertEqual(snap["voice_samples"], samples)
+            self.assertEqual(snap["greeting"], "忙完啦？今天过得怎么样呀。")
+
+            reloaded = KernelStore(d)
+            self.assertEqual(reloaded.name, "林晚")
+            self.assertEqual(reloaded.call_user, "阿澈")
+            self.assertEqual(reloaded.user_call_me, "晚晚")
+            self.assertEqual(reloaded.relationship, "在一起两年的恋人，平时像老友也像家人。")
+            self.assertEqual(reloaded.voice_samples, samples)
+            self.assertEqual(reloaded.greeting, "忙完啦？今天过得怎么样呀。")
+
+
+class PromptRoleplayTests(unittest.TestCase):
+    def test_prompt_removes_dynamic_frame_and_injects_nicknames_relationship_and_relative_dates(self):
+        now = dt.datetime(2026, 12, 15, 20, 0)
+        prompt = build_system_prompt(
+            name="林晚",
+            call_user="阿澈",
+            user_call_me="晚晚",
+            core="说话自然松弛，喜欢调侃但护短。",
+            relationship="同居两年的恋人，晚上总爱一起散步。",
+            principles=["像微信闲聊一样短句接话"],
+            constraints=["难过时先哄别讲道理"],
+            open_loops=[
+                {"topic": "看电影", "summary": "晚上去看新上的电影", "due_date": "2026-12-15"},
+                {"topic": "体检", "summary": "早上记得空腹去医院", "due_date": "2026-12-16"},
+            ],
+            summary="昨晚一起吃火锅聊到很晚，心情很好。",
+            inject_time=True,
+            now=now,
+        )
+        self.assertNotIn("以下为历史参考记录", prompt)
+        self.assertIn("林晚", prompt)
+        self.assertIn("阿澈", prompt)
+        self.assertIn("晚晚", prompt)
+        self.assertIn("同居两年的恋人", prompt)
+        self.assertIn("[今天]", prompt)
+        self.assertIn("[明天]", prompt)
+
+    def test_prompt_time_gap_injection_over_one_hour_and_cross_day(self):
+        now = dt.datetime(2026, 12, 15, 20, 0)
+        base_kwargs = dict(
+            name="林晚",
+            core="自然温柔。",
+            principles=[],
+            constraints=[],
+            open_loops=[],
+            inject_time=True,
+            now=now,
+        )
+        prompt_none = build_system_prompt(**base_kwargs, last_msg_ts=None)
+        prompt_recent = build_system_prompt(
+            **base_kwargs, last_msg_ts=(now - dt.timedelta(minutes=10)).timestamp(),
+        )
+        prompt_hours = build_system_prompt(
+            **base_kwargs, last_msg_ts=(now - dt.timedelta(hours=3)).timestamp(),
+        )
+        prompt_cross_day = build_system_prompt(
+            **base_kwargs, last_msg_ts=(now - dt.timedelta(days=1, hours=2)).timestamp(),
+        )
+
+        # 10 分钟内不应额外注入久别提示
+        self.assertEqual(prompt_recent, prompt_none)
+        # 超过 1 小时应注入时间差感
+        self.assertNotEqual(prompt_hours, prompt_none)
+        self.assertRegex(prompt_hours, r"3\s*小时|小时")
+        # 跨天应注入跨天/昨天或天数间隔感
+        self.assertNotEqual(prompt_cross_day, prompt_none)
+        self.assertRegex(prompt_cross_day, r"昨天|天|隔")
+
+    def test_prompt_minimal_legacy_args_stays_under_600_chars(self):
+        prompt = build_system_prompt(
+            name="旧识",
+            core="自然、真诚、克制地聊天。",
+            principles=["不编造事实", "需要时调工具"],
+            constraints=["对花生过敏"],
+            open_loops=[{"topic": "体检", "summary": "周五早上空腹体检", "due_date": "2026-12-18"}],
+            matched_world=(),
+            multi_message=True,
+        )
+        self.assertLess(len(prompt), 600, f"最小参数常驻预算超限（{len(prompt)} 字）：\n{prompt}")
+
+    def test_build_chat_messages_voice_samples_short_vs_long_history(self):
+        samples = [
+            {"user": "好累啊", "assistant": "过来靠一会儿，今晚啥也别想啦"},
+            {"user": "饿了", "assistant": "点个热汤面还是下楼吃烧烤呀"},
+        ]
+
+        short_recent = [
+            {"role": "user", "content": "刚到家"},
+            {"role": "assistant", "content": "洗个热水澡歇会儿吧"},
+        ]
+        msgs_short = build_chat_messages(
+            system_prompt="你是林晚。",
+            recent_messages=short_recent,
+            user_message="今天好冷",
+            voice_samples=samples,
+        )
+        short_contents = [m["content"] for m in msgs_short]
+        self.assertIn("过来靠一会儿，今晚啥也别想啦", short_contents)
+        self.assertIn("点个热汤面还是下楼吃烧烤呀", short_contents)
+        self.assertEqual(msgs_short[-1], {"role": "user", "content": "今天好冷"})
+
+        # 长历史（>= 6 条）自动让位，不再注入 voice_samples
+        long_recent = [
+            {"role": "user", "content": "m1"},
+            {"role": "assistant", "content": "r1"},
+            {"role": "user", "content": "m2"},
+            {"role": "assistant", "content": "r2"},
+            {"role": "user", "content": "m3"},
+            {"role": "assistant", "content": "r3"},
+        ]
+        msgs_long = build_chat_messages(
+            system_prompt="你是林晚。",
+            recent_messages=long_recent,
+            user_message="今天好冷",
+            voice_samples=samples,
+        )
+        long_contents = [m["content"] for m in msgs_long]
+        self.assertNotIn("过来靠一会儿，今晚啥也别想啦", long_contents)
+        self.assertNotIn("点个热汤面还是下楼吃烧烤呀", long_contents)
+
+
+class ChatServiceRoleplayTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = self._tmp.name
+        self._stack = ExitStack()
+        self.addCleanup(self._stack.close)
+        for name, value in {
+            "DATA_DIR": self.data_dir,
+            "AUTH_REQUIRED": False,
+            "AUTO_EXTRACT": True,
+            "AMAP_KEY": "",
+            "TTS_ENABLED": False,
+            "TTS_API_KEY": "",
+            "VISION_API_KEY": "",
+            "VISION_BASE_URL": "",
+            "VISION_MODEL": "",
+            "API_KEY": "test-chat-key",
+            "CHAT_API_KEY": "test-chat-key",
+            "EMBED_API_KEY": "test-embed-key",
+        }.items():
+            self._stack.enter_context(patch.object(config, name, value))
+        auth._invalidate_required_cache()
+        self.addCleanup(auth._invalidate_required_cache)
+
+    def _make_service(self, *, json_fn=None, stream_fn=None) -> ChatService:
+        fake_client = SimpleNamespace()
+        llm = LLMRuntime(
+            chat_client=fake_client,
+            bg_client=fake_client,
+            embed_client=fake_client,
+            vision_client=None,
+        )
+        llm.stream_turn = stream_fn or (lambda msgs, **kw: iter([{"type": "delta", "text": "在呢"}]))
+        llm.json_call = json_fn or (lambda msgs: ({"facts": [], "constraints": [], "open_loops": [], "drop": []}, ""))
+        llm.text_call = lambda msgs: ""
+        llm.embed = lambda texts: [[1.0, 0.0] for _ in texts]
+        svc = ChatService(llm=llm)
+        self.addCleanup(svc.close)
+        return svc
+
+    def test_select_tools_for_turn_on_demand_vision_mounting(self):
+        svc = self._make_service()
+        img = svc.media.save("cat.png", "image/png", VALID_PNG)
+        vid = svc.media.save("clip.mp4", "video/mp4", VALID_MP4)
+
+        # 1. 纯闲聊不挂 view_image 和 watch_video
+        idle = svc.select_tools_for_turn("今晚想吃热汤面", [])
+        self.assertIn("recall_memory", idle)
+        self.assertIn("get_location", idle)
+        self.assertNotIn("view_image", idle)
+        self.assertNotIn("watch_video", idle)
+
+        # 2. 含图片附件才挂 view_image
+        with_img = svc.select_tools_for_turn("看看这只猫", [img["id"]])
+        self.assertIn("view_image", with_img)
+        self.assertNotIn("watch_video", with_img)
+
+        # 3. 含视频附件挂 watch_video，不挂 view_image
+        with_vid = svc.select_tools_for_turn("帮我看看这段视频", [vid["id"]])
+        self.assertIn("watch_video", with_vid)
+        self.assertNotIn("view_image", with_vid)
+
+        # 4. 含 URL 链接挂 watch_video，不挂 view_image
+        with_url = svc.select_tools_for_turn("帮我看下 https://example.com/v/123", [])
+        self.assertIn("watch_video", with_url)
+        self.assertNotIn("view_image", with_url)
+
+        # 5. 同时含图与链接时两者都挂
+        with_both = svc.select_tools_for_turn("对比下这张图和 https://example.com/v/1", [img["id"]])
+        self.assertIn("view_image", with_both)
+        self.assertIn("watch_video", with_both)
+
+    def test_parse_character_card_flat_json_sillytavern_v2_and_plain_text_llm(self):
+        llm_calls: list[list[dict]] = []
+
+        def fake_json_call(msgs):
+            llm_calls.append(msgs)
+            return (
+                {
+                    "name": "苏棠",
+                    "call_user": "阿远",
+                    "user_call_me": "棠棠",
+                    "core": "爱笑又有点嘴硬的大学室友兼恋人，喜欢奶茶三分糖。",
+                    "relationship": "毕业后同城打拼的恋人。",
+                    "principles": ["不讲大道理", "开心就一起乐"],
+                    "voice_samples": [{"user": "下班啦", "assistant": "等你一起去吃麻辣烫呀"}],
+                    "greeting": "终于忙完啦，今天累不累？",
+                },
+                "",
+            )
+
+        svc = self._make_service(json_fn=fake_json_call)
+        before_name = svc.kernel.name
+
+        # 路径 1a：扁平 JSON（含 markdown 代码块围栏），纯本地零 LLM 调用
+        flat_raw = "```json\n" + json.dumps({
+            "name": "林晚",
+            "call_user": "阿澈",
+            "user_call_me": "晚晚",
+            "core": "温柔且有主见。",
+            "relationship": "异地刚搬到一起的恋人。",
+            "principles": ["先哄再说"],
+            "voice_samples": [{"user": "睡不着", "assistant": "我陪你聊会儿，不看表"}],
+            "greeting": "到家了吗？",
+        }, ensure_ascii=False) + "\n```"
+        res_flat = svc.parse_character_card(flat_raw)
+        self.assertEqual(res_flat["source"], "json")
+        self.assertEqual(len(llm_calls), 0)
+        self.assertEqual(res_flat["draft"]["name"], "林晚")
+        self.assertEqual(res_flat["draft"]["call_user"], "阿澈")
+        self.assertEqual(len(res_flat["draft"]["voice_samples"]), 1)
+        self.assertEqual(svc.kernel.name, before_name, "parse 不得自动覆盖 kernel.json")
+
+        # 路径 1b：SillyTavern Character Card V2
+        st_card = {
+            "spec": "chara_card_v2",
+            "spec_version": "2.0",
+            "data": {
+                "name": "小栀",
+                "description": "{{char}}是一家社区花店的老板娘，喜欢收集雨声。",
+                "personality": "慢热但对{{user}}很黏人。",
+                "scenario": "你们住在同一条老街，每天晚饭后一起遛弯。",
+                "first_mes": "刚把门关上，{{user}}今天顺路来接我吗？",
+                "mes_example": (
+                    "<START>\n"
+                    "{{user}}: 今天花店忙吗\n"
+                    "{{char}}: 下午来了好几拨买向日葵的，手都酸啦。\n"
+                    "<START>\n"
+                    "{{user}}: 晚饭想吃啥\n"
+                    "{{char}}: 想吃巷口那家番茄牛腩面！"
+                ),
+            },
+        }
+        res_st = svc.parse_character_card(json.dumps(st_card, ensure_ascii=False))
+        self.assertEqual(res_st["source"], "json")
+        self.assertEqual(len(llm_calls), 0)
+        draft_st = res_st["draft"]
+        self.assertEqual(draft_st["name"], "小栀")
+        self.assertIn("小栀是一家社区花店的老板娘", draft_st["core"])
+        self.assertIn("慢热但对你很黏人", draft_st["core"])
+        self.assertIn("同一条老街", draft_st["relationship"])
+        self.assertIn("刚把门关上", draft_st["greeting"])
+        self.assertEqual(len(draft_st["voice_samples"]), 2)
+        self.assertEqual(draft_st["voice_samples"][0]["user"], "今天花店忙吗")
+        self.assertIn("向日葵", draft_st["voice_samples"][0]["assistant"])
+
+        # 路径 2：纯文本/Markdown -> 走 LLM 一键整理
+        res_llm = svc.parse_character_card("名字叫苏棠，叫我阿远，我叫她棠棠，性格爱笑嘴硬，喜欢奶茶三分糖。")
+        self.assertEqual(res_llm["source"], "llm")
+        self.assertEqual(len(llm_calls), 1)
+        self.assertEqual(res_llm["draft"]["name"], "苏棠")
+        self.assertEqual(res_llm["draft"]["call_user"], "阿远")
+        self.assertEqual(svc.kernel.name, before_name, "LLM 整理后同样不得自动覆盖 kernel.json")
+
+    def test_http_kernel_parse_and_update_extended_fields(self):
+        registry.close_all()
+        with patch.object(config, "API_KEY", ""), \
+             patch.object(config, "CHAT_API_KEY", ""), \
+             patch.object(config, "EMBED_API_KEY", ""), \
+             TestClient(app, client=("127.0.0.1", 50000)) as client:
+            # 未配 Key 时，本地 JSON 角色卡依然可以解析成功
+            json_resp = client.post(
+                "/api/kernel/parse",
+                json={"raw_text": json.dumps({"name": "林晚", "call_user": "阿澈", "core": "温柔自然"}, ensure_ascii=False)},
+            )
+            self.assertEqual(json_resp.status_code, 200, json_resp.text)
+            self.assertEqual(json_resp.json()["source"], "json")
+            self.assertEqual(json_resp.json()["draft"]["name"], "林晚")
+
+            # 未配 Key 时，纯文本需要 LLM 整理 -> 返回 503 提示
+            text_resp = client.post("/api/kernel/parse", json={"raw_text": "她叫林晚，性格温柔爱笑"})
+            self.assertEqual(text_resp.status_code, 503)
+
+            # PUT /api/kernel 透传全部新字段
+            put_resp = client.put("/api/kernel", json={
+                "name": "林晚",
+                "call_user": "阿澈",
+                "user_call_me": "晚晚",
+                "core": "说话温柔松弛。",
+                "relationship": "恋人。",
+                "principles": ["自然接话"],
+                "voice_samples": [{"user": "早安", "assistant": "早呀阿澈，睡醒啦"}],
+                "greeting": "早呀。",
+            })
+            self.assertEqual(put_resp.status_code, 200, put_resp.text)
+            got = client.get("/api/kernel").json()
+            self.assertEqual(got["call_user"], "阿澈")
+            self.assertEqual(got["user_call_me"], "晚晚")
+            self.assertEqual(got["relationship"], "恋人。")
+            self.assertEqual(got["greeting"], "早呀。")
+            self.assertEqual(len(got["voice_samples"]), 1)
+        registry.close_all()
+
+
+class MemoryExtractorRoleplayTests(unittest.TestCase):
+    def test_extractor_uses_real_names_instead_of_user_and_assistant(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = Database(os.path.join(d, "memory_v2.db"))
+            try:
+                store = MemoryStore(db)
+                loops = OpenLoopStore(db)
+                json_prompts: list[list[dict]] = []
+                summary_prompts: list[list[dict]] = []
+
+                def fake_json(msgs):
+                    json_prompts.append(msgs)
+                    return ({"facts": ["阿澈想周末吃草莓蛋糕"], "constraints": [], "open_loops": [], "drop": []}, "")
+
+                def fake_text(msgs):
+                    summary_prompts.append(msgs)
+                    return "你和阿澈聊了草莓蛋糕和周末安排，气氛很轻松。"
+
+                ext = MemoryExtractor(
+                    store,
+                    loops,
+                    json_call=fake_json,
+                    text_call=fake_text,
+                    window=2,
+                    summarize_every=2,
+                )
+
+                # 先写入 4 轮对话以触发滚动回忆摘要
+                for i in range(4):
+                    store.append_turn(f"第{i + 1}句聊聊", f"第{i + 1}句回应")
+
+                ext.process_turn(
+                    "好想吃草莓蛋糕",
+                    "周末带你去买呀",
+                    assistant_name="林晚",
+                    call_user="阿澈",
+                )
+
+                self.assertEqual(len(json_prompts), 1)
+                extract_user_msg = json_prompts[0][1]["content"]
+                self.assertIn("阿澈：好想吃草莓蛋糕", extract_user_msg)
+                self.assertIn("林晚：周末带你去买呀", extract_user_msg)
+                self.assertNotIn("用户：", extract_user_msg)
+                self.assertNotIn("助手：", extract_user_msg)
+                self.assertNotIn("普通闲聊、客套、临时情绪一律留空", EXTRACT_SYSTEM)
+
+                self.assertEqual(len(summary_prompts), 1)
+                sum_sys = summary_prompts[0][0]["content"]
+                sum_user = summary_prompts[0][1]["content"]
+                self.assertIn("林晚", sum_sys)
+                self.assertIn("阿澈", sum_sys)
+                self.assertNotIn("不评价情绪", sum_sys)
+                self.assertNotIn("不评价情绪", SUMMARY_SYSTEM)
+                self.assertIn("阿澈：第1句聊聊", sum_user)
+                self.assertIn("林晚：第1句回应", sum_user)
+                self.assertNotIn("用户：", sum_user)
+                self.assertNotIn("助手：", sum_user)
+            finally:
+                db.close()
+
+    def test_world_generic_subjects_do_not_false_trigger(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = Database(os.path.join(d, "memory_v2.db"))
+            try:
+                world = WorldStore(db)
+                for generic in ("记忆", "小记", "其他", "设定"):
+                    world.add(f"这是一条关于{generic}的普通内容", subject=generic)
+                self.assertEqual(world.match_entities("今天想翻翻之前的记忆和小记还有其他设定"), [])
+            finally:
+                db.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

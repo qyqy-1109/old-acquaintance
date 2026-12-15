@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""极简内核（Identity Kernel）：只存「名字、短底色、极少原理」与头像路径。
+"""角色内核（Identity Kernel）：存「名字、称呼、人物底色、相处方式、小习惯、语气示范、开场白」与头像。
 
-彻底清零五维剧本、自动演化、候选池与角色卡导入。内核由人手工维护，对模型只读。
+由人手工维护，对模型只读。
 """
 
 from __future__ import annotations
@@ -21,33 +21,85 @@ from app.utils.jsonfile import write_json_atomic
 log = get("kernel")
 
 DEFAULT_PRINCIPLES: list[str] = [
-    "像熟人发微信一样用口语短句接话，绝不用「您好」「总结如下」等客服腔或 1、2、3 列表体。",
-    "记不清或没查到的事就直说；聊到天气、地点、图片、视频或旧事时先按需查清楚，绝不瞎编。",
-    "自然接话、留点余地，别在聊天里提「记忆库」「工具」「系统」等后台词，也别刻意表演关心。",
+    "平时像微信跟喜欢的人聊天那样自然接话，开心就多说几句，困了累了也会撒娇或护短。",
+    "涉及真实天气、具体店名、没见过的照片视频或真记不清的事，查到了就自然说，没查到就顺嘴问一句或直说不确定，不硬编。",
+]
+
+DEFAULT_VOICE_SAMPLES: list[dict[str, str]] = [
+    {
+        "user": "今天加班加得头晕，晚饭还没吃",
+        "assistant": "你怎么又拖到这个点才吃饭啊@@@手头那点破事明天再弄不行吗，现在先去点口热的垫垫",
+    },
+    {
+        "user": "刚刚在路边看到一只特别胖的橘猫",
+        "assistant": "拍了吗拍了吗@@@快发我看看，要是胖得像个煤气罐我就原谅你今天回消息慢",
+    },
+    {
+        "user": "明天降温，懒得出门了",
+        "assistant": "那正好窝在被窝里呀@@@明天要是真冷成狗，我就陪你点外卖看剧，谁也别想叫咱俩出门",
+    },
 ]
 
 DEFAULT_KERNEL: dict = {
-    "name": "旧识",
+    "name": "周念",
+    "call_user": "",
+    "user_call_me": "",
     "core": (
-        "你和对方是认识挺久的老朋友，就像平时在微信上随口聊天那样自然接话。"
-        "说话用日常口语和短句，有自己的脾气、审美和小吐槽；"
-        "对方开心就顺着乐，累了就安静陪着，不端着、不打官腔，也不急着讲大道理或给人生建议。"
+        "嘴硬心软、有点护短的青梅女友，说话利落带着烟火气，喜欢用短句聊日常。"
+        "有自己的小脾气和审美，开心时会碎碎念分享小事，偶尔拿你打趣逗你笑；"
+        "看你累了或者受委屈，嘴上可能先嗔你两句，转头就顺着你哄你、替你出头。"
+    ),
+    "relationship": (
+        "你们是从小认识的青梅竹马，后来自然而然走到了一起。"
+        "平时像微信置顶的恋人那样随口聊生活、斗嘴、分享琐事，自在亲近，有事直说。"
     ),
     "principles": list(DEFAULT_PRINCIPLES),
+    "voice_samples": [dict(s) for s in DEFAULT_VOICE_SAMPLES],
+    "greeting": "刚忙完喘口气，你今天过得怎么样？",
     "custom": False,
     "updated_at": 0.0,
 }
 
 MAX_NAME_LEN = 32
-MAX_CORE_LEN = 800
+MAX_CALL_USER_LEN = 24
+MAX_USER_CALL_ME_LEN = 24
+MAX_CORE_LEN = 1000
+MAX_RELATIONSHIP_LEN = 400
 MAX_PRINCIPLES = 5
 MAX_PRINCIPLE_LEN = 80
+MAX_VOICE_SAMPLES = 4
+MAX_SAMPLE_USER_LEN = 160
+MAX_SAMPLE_ASSISTANT_LEN = 240
+MAX_GREETING_LEN = 200
+
+
+def _default_kernel() -> dict:
+    return {
+        "name": DEFAULT_KERNEL["name"],
+        "call_user": DEFAULT_KERNEL["call_user"],
+        "user_call_me": DEFAULT_KERNEL["user_call_me"],
+        "core": DEFAULT_KERNEL["core"],
+        "relationship": DEFAULT_KERNEL["relationship"],
+        "principles": list(DEFAULT_PRINCIPLES),
+        "voice_samples": [dict(s) for s in DEFAULT_VOICE_SAMPLES],
+        "greeting": DEFAULT_KERNEL["greeting"],
+        "custom": False,
+        "updated_at": 0.0,
+    }
+
+
+def _sanitize_short(raw, max_len: int) -> str:
+    return " ".join(str(raw if raw is not None else "").split()).strip()[:max_len]
+
+
+def _sanitize_multiline(raw, max_len: int) -> str:
+    text = str(raw if raw is not None else "").replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return text[:max_len]
 
 
 def _sanitize_core(raw) -> str:
-    text = str(raw if raw is not None else "").replace("\r\n", "\n").replace("\r", "\n")
-    text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    return text[:MAX_CORE_LEN]
+    return _sanitize_multiline(raw, MAX_CORE_LEN)
 
 
 def _sanitize_principles(raw) -> list[str]:
@@ -63,8 +115,25 @@ def _sanitize_principles(raw) -> list[str]:
     return out
 
 
+def _sanitize_voice_samples(raw) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        user_text = _sanitize_multiline(item.get("user"), MAX_SAMPLE_USER_LEN)
+        assistant_text = _sanitize_multiline(item.get("assistant"), MAX_SAMPLE_ASSISTANT_LEN)
+        if not assistant_text:
+            continue
+        out.append({"user": user_text, "assistant": assistant_text})
+        if len(out) >= MAX_VOICE_SAMPLES:
+            break
+    return out
+
+
 class KernelStore:
-    """单用户极简内核存储（`kernel.json`）。"""
+    """单用户角色内核存储（`kernel.json`）。"""
 
     def __init__(self, data_dir: str):
         self.data_dir = os.path.abspath(data_dir)
@@ -86,7 +155,7 @@ class KernelStore:
 
     def _load(self) -> dict:
         if not os.path.exists(self.path):
-            return dict(DEFAULT_KERNEL, principles=list(DEFAULT_PRINCIPLES))
+            return _default_kernel()
         try:
             with open(self.path, encoding="utf-8") as f:
                 raw = json.load(f)
@@ -95,22 +164,55 @@ class KernelStore:
         except (OSError, ValueError) as exc:
             log.warning("读取 kernel.json 失败，已恢复默认内核：%s", exc)
             self._quarantine()
-            return dict(DEFAULT_KERNEL, principles=list(DEFAULT_PRINCIPLES))
+            return _default_kernel()
 
         raw_name = raw.get("name")
         name = (
-            " ".join(str(raw_name if isinstance(raw_name, str) else DEFAULT_KERNEL["name"]).split()).strip()[:MAX_NAME_LEN]
+            _sanitize_short(
+                raw_name if isinstance(raw_name, str) else DEFAULT_KERNEL["name"],
+                MAX_NAME_LEN,
+            )
             or DEFAULT_KERNEL["name"]
+        )
+        call_user = (
+            _sanitize_short(raw["call_user"], MAX_CALL_USER_LEN)
+            if isinstance(raw.get("call_user"), str)
+            else ""
+        )
+        user_call_me = (
+            _sanitize_short(raw["user_call_me"], MAX_USER_CALL_ME_LEN)
+            if isinstance(raw.get("user_call_me"), str)
+            else ""
         )
         if "core" in raw and isinstance(raw["core"], str):
             core = _sanitize_core(raw["core"])
         else:
             core = _sanitize_core(DEFAULT_KERNEL["core"])
+        relationship = (
+            _sanitize_multiline(raw["relationship"], MAX_RELATIONSHIP_LEN)
+            if isinstance(raw.get("relationship"), str)
+            else ""
+        )
         principles = _sanitize_principles(raw.get("principles"))
+        voice_samples = (
+            _sanitize_voice_samples(raw.get("voice_samples"))
+            if "voice_samples" in raw
+            else []
+        )
+        greeting = (
+            _sanitize_multiline(raw["greeting"], MAX_GREETING_LEN)
+            if isinstance(raw.get("greeting"), str)
+            else ""
+        )
         return {
             "name": name,
+            "call_user": call_user,
+            "user_call_me": user_call_me,
             "core": core,
+            "relationship": relationship,
             "principles": principles,
+            "voice_samples": voice_samples,
+            "greeting": greeting,
             "custom": bool(raw.get("custom", True)),
             "updated_at": float(raw.get("updated_at") or 0.0),
         }
@@ -119,8 +221,13 @@ class KernelStore:
         with self._lock:
             return {
                 "name": self.data["name"],
+                "call_user": self.data["call_user"],
+                "user_call_me": self.data["user_call_me"],
                 "core": self.data["core"],
+                "relationship": self.data["relationship"],
                 "principles": list(self.data["principles"]),
+                "voice_samples": [dict(s) for s in self.data["voice_samples"]],
+                "greeting": self.data["greeting"],
                 "has_avatar": os.path.isfile(self.avatar_path),
                 "updated_at": self.data["updated_at"],
             }
@@ -131,28 +238,77 @@ class KernelStore:
             return self.data["name"]
 
     @property
+    def call_user(self) -> str:
+        with self._lock:
+            return self.data["call_user"]
+
+    @property
+    def user_call_me(self) -> str:
+        with self._lock:
+            return self.data["user_call_me"]
+
+    @property
     def core(self) -> str:
         with self._lock:
             return self.data["core"]
+
+    @property
+    def relationship(self) -> str:
+        with self._lock:
+            return self.data["relationship"]
 
     @property
     def principles(self) -> list[str]:
         with self._lock:
             return list(self.data["principles"])
 
-    def update(self, *, name: str | None = None, core: str | None = None,
-               principles: list[str] | None = None) -> dict:
+    @property
+    def voice_samples(self) -> list[dict[str, str]]:
         with self._lock:
-            candidate = dict(self.data, principles=list(self.data["principles"]))
+            return [dict(s) for s in self.data["voice_samples"]]
+
+    @property
+    def greeting(self) -> str:
+        with self._lock:
+            return self.data["greeting"]
+
+    def update(
+        self,
+        *,
+        name: str | None = None,
+        call_user: str | None = None,
+        user_call_me: str | None = None,
+        core: str | None = None,
+        relationship: str | None = None,
+        principles: list[str] | None = None,
+        voice_samples: list[dict[str, str]] | None = None,
+        greeting: str | None = None,
+    ) -> dict:
+        with self._lock:
+            candidate = {
+                **self.data,
+                "principles": list(self.data["principles"]),
+                "voice_samples": [dict(s) for s in self.data["voice_samples"]],
+            }
             if name is not None:
-                clean_name = " ".join(str(name).split()).strip()[:MAX_NAME_LEN]
+                clean_name = _sanitize_short(name, MAX_NAME_LEN)
                 if not clean_name:
                     raise ValueError("名字不能为空")
                 candidate["name"] = clean_name
+            if call_user is not None:
+                candidate["call_user"] = _sanitize_short(call_user, MAX_CALL_USER_LEN)
+            if user_call_me is not None:
+                candidate["user_call_me"] = _sanitize_short(user_call_me, MAX_USER_CALL_ME_LEN)
             if core is not None:
                 candidate["core"] = _sanitize_core(core)
+            if relationship is not None:
+                candidate["relationship"] = _sanitize_multiline(relationship, MAX_RELATIONSHIP_LEN)
             if principles is not None:
                 candidate["principles"] = _sanitize_principles(principles)
+            if voice_samples is not None:
+                candidate["voice_samples"] = _sanitize_voice_samples(voice_samples)
+            if greeting is not None:
+                candidate["greeting"] = _sanitize_multiline(greeting, MAX_GREETING_LEN)
             candidate["custom"] = True
             candidate["updated_at"] = time.time()
             os.makedirs(self.data_dir, exist_ok=True)

@@ -25,19 +25,19 @@ def make_weather_tool() -> ToolSpec:
             loc = resolve_user_location(ctx, need_coords=False)
             city = str(loc.get("city") or "").strip()
         if not city:
-            return {"ok": False, "error": "不知道要查哪个城市的天气，请先询问用户所在城市。"}
+            return {"ok": False, "reason": "city_unknown", "detail": "还不知道是哪个城市"}
         return weather.query_weather(city, ctx.amap_key, days=days, ttl=ctx.weather_ttl)
 
     return ToolSpec(
         name="get_weather",
-        description="按需查询指定城市（或用户当前城市）的实时天气与未来几天预报。",
-        status_label="看看天气…",
+        description="查某个城市或对方所在地的实时天气和近几天预报。",
+        status_label="看了眼天气…",
         timeout=6.0,
         parameters={
             "type": "object",
             "properties": {
-                "city": {"type": "string", "description": "城市名（如 成都、杭州、苏州）；省略则使用当前已知城市"},
-                "days": {"type": "integer", "description": "预报天数（1~4），默认 2"},
+                "city": {"type": "string", "description": "城市名，比如成都、杭州；留空就查对方当前城市"},
+                "days": {"type": "integer", "description": "查几天预报（1~4），默认 2"},
             },
         },
         handler=_handle,

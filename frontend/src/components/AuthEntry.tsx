@@ -150,7 +150,7 @@ export function AuthEntry({
             旧识
           </h1>
           <p className="mt-2 text-xs leading-5 text-muted">
-            推窗见光，老友相逢。零演人剧本，只在需要时陪你好好说话。
+            推窗见光，随时来找她聊两句。记得你的小事，也留得住安静。
           </p>
         </div>
 
@@ -223,7 +223,7 @@ export function AuthEntry({
 
               <details className="rounded-2xl border border-line/80 bg-white/45 px-3.5 py-2.5 text-xs">
                 <summary className="cursor-pointer select-none font-medium text-muted hover:text-ink">
-                  向量服务配置（支撑长期记忆与世界书语义检索）
+                  向量服务配置（支撑回忆与共同小本本的语义检索）
                 </summary>
                 <div className="mt-3 space-y-2.5">
                   <input
@@ -331,7 +331,7 @@ export function AuthEntry({
                     onChange={e => setInheritDefault(e.target.checked)}
                     className="mt-0.5 accent-celadon"
                   />
-                  <span>检测到本机旧数据，建号后无损接管历史记忆与世界书</span>
+                  <span>检测到本机旧数据，建号后无损接管历史聊天与回忆</span>
                 </label>
               )}
 

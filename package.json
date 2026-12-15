@@ -9,7 +9,7 @@
     "dev:frontend": "vite --config frontend/vite.config.ts",
     "build:frontend": "vite build --config frontend/vite.config.ts",
     "typecheck:frontend": "tsc -p frontend/tsconfig.json --noEmit",
-    "test:frontend": "node --experimental-strip-types --test tests/frontend.test.mjs tests/bubble.test.mjs"
+    "test:frontend": "node --experimental-strip-types --test tests/frontend.test.mjs tests/bubble.test.mjs frontend/tests/v21-intimate.test.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
