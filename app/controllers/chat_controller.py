@@ -20,6 +20,7 @@ from app.controllers.deps import (
     require_keys as _require_keys,
     same_origin as _same_origin,
     svc,
+    uid_of as uid_of,
 )
 from app.controllers.schema import (
     ChatIn,
@@ -56,7 +57,7 @@ def healthz(request: Request) -> dict:
     return {
         "ok": True,
         "service": "旧识",
-        "version": "2.0",
+        "version": "2.1",
         "data_dir_writable": os.access(config.DATA_DIR, os.W_OK),
         "user_instances": registry.count(),
         "auth_required": auth.required(),
@@ -233,11 +234,20 @@ def chat_stream(body: ChatIn, request: Request) -> StreamingResponse:
             t_start = time.perf_counter()
             first_ms: int | None = None
             try:
-                stream_iter = (
-                    service.stream_turn(messages, client_location=loc, allowed_tools=allowed_tools)
-                    if allowed_tools is not None
-                    else service.stream_turn(messages, client_location=loc)
-                )
+                stream_kw: dict[str, object] = {"client_location": loc}
+                if allowed_tools is not None:
+                    stream_kw["allowed_tools"] = allowed_tools
+                if sid is not None:
+                    try:
+                        import inspect as _inspect
+                        st_params = _inspect.signature(service.stream_turn).parameters
+                        if "session_id" in st_params or any(
+                            p.kind == _inspect.Parameter.VAR_KEYWORD for p in st_params.values()
+                        ):
+                            stream_kw["session_id"] = sid
+                    except (TypeError, ValueError):
+                        pass
+                stream_iter = service.stream_turn(messages, **stream_kw)
                 for ev in stream_iter:
                     ev_type = ev.get("type")
                     if ev_type == "delta":

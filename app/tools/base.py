@@ -29,6 +29,7 @@ class ToolContext:
     """单次对话请求的只读/局部上下文，按请求新建、请求结束即丢弃。"""
 
     user_id: str = ""
+    session_id: str = ""
     client_location: dict[str, Any] | None = None
     default_city: str = ""
     amap_key: str = ""
@@ -88,9 +89,25 @@ class ToolRegistry:
         spec = self._tools.get(name)
         return spec.status_label if spec else "正在查询…"
 
-    def execute_one(self, call_id: str, name: str, raw_args: str | dict,
-                    ctx: ToolContext) -> ToolCallResult:
+    def execute_one(
+        self,
+        call_id: str,
+        name: str,
+        raw_args: str | dict,
+        ctx: ToolContext,
+        *,
+        allowed_tools: set[str] | None = None,
+    ) -> ToolCallResult:
         t0 = time.perf_counter()
+        if allowed_tools is not None and name not in allowed_tools:
+            return ToolCallResult(
+                call_id=call_id,
+                name=name,
+                arguments={},
+                result={"ok": False, "reason": "tool_not_allowed", "detail": f"本轮未开放工具：{name}"},
+                elapsed_ms=0,
+                ok=False,
+            )
         spec = self._tools.get(name)
         if spec is None:
             return ToolCallResult(
@@ -134,13 +151,26 @@ class ToolRegistry:
             result=res, elapsed_ms=elapsed, ok=ok,
         )
 
-    def execute_batch(self, calls: list[dict[str, Any]], ctx: ToolContext) -> list[ToolCallResult]:
+    def execute_batch(
+        self,
+        calls: list[dict[str, Any]],
+        ctx: ToolContext,
+        *,
+        allowed_tools: set[str] | None = None,
+    ) -> list[ToolCallResult]:
         if not calls:
             return []
         if len(calls) == 1:
             c = calls[0]
-            return [self.execute_one(str(c.get("id") or "call_0"), str(c.get("name") or ""),
-                                     c.get("arguments") or "{}", ctx)]
+            return [
+                self.execute_one(
+                    str(c.get("id") or "call_0"),
+                    str(c.get("name") or ""),
+                    c.get("arguments") or "{}",
+                    ctx,
+                    allowed_tools=allowed_tools,
+                )
+            ]
         with ThreadPoolExecutor(max_workers=min(4, len(calls)), thread_name_prefix="tool-batch") as pool:
             futs = [
                 pool.submit(
@@ -149,6 +179,7 @@ class ToolRegistry:
                     str(c.get("name") or ""),
                     c.get("arguments") or "{}",
                     ctx,
+                    allowed_tools=allowed_tools,
                 )
                 for i, c in enumerate(calls)
             ]

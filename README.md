@@ -1,6 +1,6 @@
-# 旧识（old-acquaintance） V2
+# 旧识（old-acquaintance） V2.1
 
-一个跑在本机的**极简内核 + 按需感官工具**对话助手。不做浮夸的「演人」剧本，专注于干净低噪的上下文、可核验的长期记忆治理、真实可用的多模态感官能力，以及温柔克制的日常陪伴体验。
+一个跑在本机的**低耦合 AI 亲密陪伴应用**：以微信式单一连续时间线、轻量可编辑角色卡（`kernel.json`）与按需多模态感官工具为核心，拒绝浮夸数值状态机与客服工单腔，兼顾活生生的角色沉浸感、可核验长期记忆与严格六层单向架构。
 
 > 单机自用优先，本机默认只监听 `127.0.0.1`。前端全量本地编译、零外部 CDN，离线/内网可完整运行；工具与模型失败显式可见，不假装正常掩盖降级。
 
@@ -11,11 +11,11 @@
 ### 1. Plan E「晴日青釉 · 杏花暖玉」全新前端
 - **技术栈**：React 19 + Vite 6 + Motion 12 + Tailwind CSS v4（源码位于 `frontend/`，编译产物静态落入 `app/views/`，无外部字体或 CDN 依赖）。
 - **两段式「推窗见光」开屏**：首屏双开宣纸木格窗 3D 推开，渐显晴窗斜阳、双角水彩枝叶与浮尘微光，浮出「旧识」与实时时段轻语后无缝融进主画布；支持轻触/按键秒跳过、顶部灵动岛随时重放，遵循系统 `prefers-reduced-motion`。
-- **灵动交互与免 Key 演示**：顶部暖炭 **Dynamic Island（灵动岛）** 按工具语义实时呼吸变色并可展开快捷操作；左侧悬浮液态玻璃四视图胶囊（对话 / 记忆与话头 / 世界书 / 内核与感官）；支持拖拽与 `Ctrl/Cmd+V` 剪贴板粘贴图片或短视频、`Cmd/Ctrl+K` 全局检索；未填 Key 亦可一键进入**演示模式**体验完整界面。
+- **灵动交互与亲密单时间线**：顶部暖炭 **Dynamic Island（灵动岛）** 展示角色头像、在线呼吸光点与拟人状态；左侧悬浮液态玻璃三视图胶囊（聊天 / 回忆 / 她）；聊天区采用微信式单一连续时间线（带头像气泡、日期分隔线、极轻工具脚注），工程设置与维护能力统一收拢进二级设置抽屉；支持拖拽与 `Ctrl/Cmd+V` 剪贴板粘贴图片或短视频、`Cmd/Ctrl+K` 翻聊天记录；未填 Key 亦可一键进入**演示模式**体验完整界面。
 
 ### 2. 严格六层单向架构（AST 守卫锁死）
 - 后端严格划分为 `config / utils → storage → domain → tools → services → controllers` 六层，由 `tests/test_v2_architecture_and_core.py` 的 AST 守卫强制禁止任何向上或跨层反向导入。
-- **彻底减法**：移除 V1 的主动心跳、人格卡片、生活线、关系阶段剧本与情绪打分，仅保留用户只读可编辑的极简内核 `kernel.json`。
+- **轻量角色卡与减法红线**：彻底告别 V1 的主动心跳、好感度数值打分、生活线与情绪状态机；角色档案以轻量 `kernel.json`（名字、双向称呼、性格底色、相处方式、对话示例、开场白）维护，对模型只读，内置 4 套角色预设与轻量文本/JSON 一键整理（`POST /api/kernel/parse`）。
 
 ### 3. 7 表极简持久化与一次性无损 V1 迁移
 - SQLite V2 数据库 `memory_v2.db` 仅保留 7 张核心表：`chat_sessions`、`messages`、`summaries`、`memories`（`fact` / `constraint` 向量检索与软删归档）、`world_entries`（按需召回世界书）、`open_loops`（自动 TTL 退租未完话头）、`meta`。
@@ -134,10 +134,11 @@ docker run -d --name old-acquaintance \
 python -m compileall -q app tests
 ruff check --select E9,F63,F7,F82 app tests scripts
 
-# 后端全量测试（12 个 unittest 套件 + 纯逻辑）
+# 后端全量测试（13 个 unittest 套件 + 纯逻辑）
 python tests/test_pure.py
 python -m unittest \
   tests.test_v2_architecture_and_core \
+  tests.test_v2_character_roleplay \
   tests.test_v2_chat_service \
   tests.test_v2_tools_and_security \
   tests.test_chat_stream \

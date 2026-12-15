@@ -692,16 +692,32 @@ class MemoryStore:
                 })
         return results
 
-    def search_messages(self, query: str, *, limit: int = 12) -> list[dict]:
+    def search_messages(
+        self,
+        query: str,
+        *,
+        limit: int = 12,
+        session_id: str | None = None,
+    ) -> list[dict]:
         q = str(query or "").strip()
         if not q:
             return []
+        lim = max(1, int(limit or 12))
+        sid = str(session_id or "").strip()
         with self.db.lock:
-            rows = self.db.conn.execute(
-                "SELECT session, seq, role, content, ts FROM messages "
-                "WHERE instr(LOWER(COALESCE(content, '')), ?) > 0 ORDER BY ts DESC LIMIT ?",
-                (q.lower(), max(1, int(limit or 12))),
-            ).fetchall()
+            if sid:
+                rows = self.db.conn.execute(
+                    "SELECT session, seq, role, content, ts FROM messages "
+                    "WHERE session = ? AND instr(LOWER(COALESCE(content, '')), ?) > 0 "
+                    "ORDER BY ts DESC LIMIT ?",
+                    (sid, q.lower(), lim),
+                ).fetchall()
+            else:
+                rows = self.db.conn.execute(
+                    "SELECT session, seq, role, content, ts FROM messages "
+                    "WHERE instr(LOWER(COALESCE(content, '')), ?) > 0 ORDER BY ts DESC LIMIT ?",
+                    (q.lower(), lim),
+                ).fetchall()
         return [
             {
                 "session": str(r["session"]),

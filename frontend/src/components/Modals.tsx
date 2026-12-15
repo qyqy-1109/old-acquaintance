@@ -123,6 +123,8 @@ interface SettingsModalProps {
   onAudit: () => Promise<void>;
   onExportZip: () => Promise<void>;
   onClearChat: () => Promise<void>;
+  onSelectArchiveSession?: (id: string) => Promise<void>;
+  onDeleteArchiveSession?: (id: string) => Promise<void>;
   onOpenLegacy: () => void;
   onSubmitFeedback: (note: string) => Promise<void>;
   onLogout: () => Promise<void>;
@@ -205,6 +207,8 @@ export function SettingsModal({
   onAudit,
   onExportZip,
   onClearChat,
+  onSelectArchiveSession,
+  onDeleteArchiveSession,
   onOpenLegacy,
   onSubmitFeedback,
   onLogout,
@@ -314,6 +318,9 @@ export function SettingsModal({
 
   const issues = stateData?.memory_issues || [];
   const layers = stateData?.layers || {};
+  const archiveSessions = stateData?.sessions?.items || [];
+  const currentSessionId = stateData?.sessions?.current || "";
+  const [switchingArchiveId, setSwitchingArchiveId] = useState<string | null>(null);
 
   return (
     <ModalShell
@@ -588,6 +595,82 @@ export function SettingsModal({
               <span>{exporting ? "打包中…" : "导出备份"}</span>
             </button>
           </section>
+
+          {/* 早期多会话存档（仅当数据库存在多条历史会话时才出现，单时间线用户零打扰） */}
+          {archiveSessions.length > 1 && !demo && (
+            <section className="space-y-3 rounded-2xl border border-line bg-white/65 p-4.5">
+              <div>
+                <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                  <History className="size-3.5 text-celadon" />
+                  <span>早期多会话存档（共 {archiveSessions.length} 段）</span>
+                </h3>
+                <p className="mt-0.5 text-[11px] text-faint">
+                  当前聊天和回忆检索只对应标记为「当前主线」的那一段；可切回查看旧记录或清理不再需要的旧段。
+                </p>
+              </div>
+              <div className="space-y-2">
+                {archiveSessions.map(sess => {
+                  const isCurrent = sess.id === currentSessionId || sess.active;
+                  const busy = switchingArchiveId === sess.id;
+                  return (
+                    <div
+                      key={sess.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-line/80 bg-white/85 px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-ink">
+                          {sess.title || sess.id}
+                          {isCurrent && (
+                            <span className="ml-2 rounded-full bg-celadon-soft px-2 py-0.5 text-[10px] font-normal text-celadon-deep">
+                              当前主线
+                            </span>
+                          )}
+                        </p>
+                        <p className="mt-0.5 text-[10.5px] text-faint">{sess.message_count} 条消息</p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {!isCurrent && onSelectArchiveSession && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              setSwitchingArchiveId(sess.id);
+                              try {
+                                await onSelectArchiveSession(sess.id);
+                                onClose();
+                              } finally {
+                                setSwitchingArchiveId(null);
+                              }
+                            }}
+                            className="pressable rounded-full border border-line bg-white px-2.5 py-1 text-[11px] text-ink hover:border-celadon/40 disabled:opacity-50"
+                          >
+                            {busy ? "切换中…" : "设为主线"}
+                          </button>
+                        )}
+                        {!isCurrent && onDeleteArchiveSession && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              setSwitchingArchiveId(sess.id);
+                              try {
+                                await onDeleteArchiveSession(sess.id);
+                              } finally {
+                                setSwitchingArchiveId(null);
+                              }
+                            }}
+                            className="pressable rounded-full border border-lotus/30 bg-white px-2.5 py-1 text-[11px] text-lotus-deep hover:bg-lotus-soft disabled:opacity-50"
+                          >
+                            删除
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           {/* 旧数据接管提示（仅当检测到可接管旧数据时出现） */}
           {legacyAvailable && !demo && (

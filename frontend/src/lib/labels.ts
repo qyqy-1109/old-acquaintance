@@ -23,7 +23,7 @@ export const LIMITS = {
   kernelName: 32,
   callUser: 24,
   userCallMe: 24,
-  kernelCore: 800,
+  kernelCore: 1000,
   kernelRelationship: 400,
   kernelGreeting: 200,
   kernelPrinciples: 5,

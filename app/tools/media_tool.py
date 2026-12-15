@@ -472,6 +472,14 @@ def make_view_image_tool() -> ToolSpec:
     )
 
 
+def _clean_external_text(value: Any, max_len: int) -> str:
+    text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
+    text = re.sub(r"【[^】\r\n]*】", "", text)
+    text = re.sub(r"</?\s*memory_context\s*>", "", text, flags=re.IGNORECASE)
+    return text.strip()[:max_len]
+
+
 def make_watch_video_tool() -> ToolSpec:
     def _handle(args: dict, ctx: ToolContext) -> dict:
         source = str(args.get("source") or "").strip()
@@ -488,7 +496,7 @@ def make_watch_video_tool() -> ToolSpec:
                     if "安全策略拦截" in resolved_or_why
                     else f"链接被安全策略拦截：{resolved_or_why}"
                 )
-                return {"ok": False, "reason": "unsafe_url", "error": err_msg, "detail": "这个链接打不开"}
+                return {"ok": False, "reason": "unsafe_url", "error": err_msg, "detail": err_msg}
             safe_url = resolved_or_why
             meta = _fetch_url_via_ytdlp(safe_url)
             meta_source = "yt-dlp"
@@ -496,18 +504,28 @@ def make_watch_video_tool() -> ToolSpec:
                 meta_source = "webpage"
                 try:
                     meta = _fetch_url_metadata(safe_url)
-                except Exception:
-                    return {"ok": False, "reason": "fetch_failed", "detail": "视频链接暂时打不开"}
+                except urllib.error.HTTPError as exc:
+                    msg = f"视频页面返回 HTTP {exc.code}，暂时无法读取"
+                    return {"ok": False, "reason": "http_error", "error": msg, "detail": msg}
+                except TimeoutError:
+                    msg = "读取视频链接超时"
+                    return {"ok": False, "reason": "timeout", "error": msg, "detail": msg}
+                except Exception as exc:
+                    err_text = str(exc).strip()
+                    if "安全策略" in err_text or "重定向" in err_text:
+                        return {"ok": False, "reason": "unsafe_url", "error": err_text, "detail": err_text}
+                    msg = f"视频链接暂时无法访问（{type(exc).__name__}）"
+                    return {"ok": False, "reason": "fetch_failed", "error": msg, "detail": msg}
 
             dur = _safe_float(meta.get("duration"))
             result: dict[str, Any] = {
                 "ok": True,
                 "source_type": "url",
                 "meta_source": meta_source,
-                "title": meta.get("title") or "",
-                "uploader": meta.get("uploader") or "",
+                "title": _clean_external_text(meta.get("title"), 200),
+                "uploader": _clean_external_text(meta.get("uploader"), 80),
                 "duration": dur,
-                "description": meta.get("description") or "",
+                "description": _clean_external_text(meta.get("description"), 600),
             }
 
             # 若有 yt-dlp + ffmpeg + 视觉模型，且视频不超长，尝试抽帧看画面

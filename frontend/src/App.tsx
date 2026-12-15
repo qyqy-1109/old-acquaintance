@@ -1040,6 +1040,28 @@ export function App() {
             onAudit={handleAudit}
             onExportZip={handleExportZip}
             onClearChat={handleClearChat}
+            onSelectArchiveSession={async id => {
+              if (demo) return;
+              try {
+                const res = await api.selectSession(id);
+                setMessages(toDisplayMessages(res.messages || []));
+                await loadWorkspace(memFilterRef.current);
+                notify("已切换到这段聊天主线", "ok");
+              } catch (err) {
+                notify(err instanceof Error ? err.message : "切换失败", "err");
+              }
+            }}
+            onDeleteArchiveSession={async id => {
+              if (demo) return;
+              try {
+                const res = await api.deleteSession(id);
+                setMessages(toDisplayMessages(res.messages || []));
+                await loadWorkspace(memFilterRef.current);
+                notify("已清理这段旧存档", "ok");
+              } catch (err) {
+                notify(err instanceof Error ? err.message : "清理失败", "err");
+              }
+            }}
             onOpenLegacy={() => setLegacyOpen(true)}
             onSubmitFeedback={async note => {
               if (demo) {

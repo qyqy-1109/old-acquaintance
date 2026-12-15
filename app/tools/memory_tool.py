@@ -72,9 +72,10 @@ def make_memory_tool(store: MemoryStore, world: WorldStore, *, threshold: float 
                 recalled_mems.append(entry)
             out["memories"] = recalled_mems
         if scope in ("all", "history"):
+            active_sid = (ctx.session_id or getattr(store, "session", "") or "").strip() or None
             out["history"] = [
                 {"role": m["role"], "content": m["content"][:200]}
-                for m in store.search_messages(query, limit=min(limit, 5))
+                for m in store.search_messages(query, limit=min(limit, 5), session_id=active_sid)
             ]
         found = any(out.get(k) for k in ("world", "memories", "history"))
         out["found"] = found

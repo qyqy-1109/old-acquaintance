@@ -17,7 +17,7 @@ jobs:
       - run: python -m compileall -q app tests
       - run: ruff check --select E9,F63,F7,F82 app tests scripts
       - run: python tests/test_pure.py
-      - run: python -m unittest tests.test_v2_architecture_and_core tests.test_v2_tools_and_security tests.test_v2_chat_service tests.test_chat_stream tests.test_password_auth tests.test_identity_transport tests.test_identity_boundaries tests.test_legacy_lifecycle tests.test_settings_and_persona tests.test_secret_hygiene tests.test_memory_accuracy tests.test_memory_check
+      - run: python -m unittest tests.test_v2_architecture_and_core tests.test_v2_character_roleplay tests.test_v2_tools_and_security tests.test_v2_chat_service tests.test_chat_stream tests.test_password_auth tests.test_identity_transport tests.test_identity_boundaries tests.test_legacy_lifecycle tests.test_settings_and_persona tests.test_secret_hygiene tests.test_memory_accuracy tests.test_memory_check
       - run: python tests/test_frontend_contract.py
       - run: python tests/test_frontend_build.py
 

@@ -314,10 +314,16 @@ class ChatService:
         reg.register(make_watch_video_tool())
         return reg
 
-    def _make_tool_context(self, *, client_location: dict | None = None) -> ToolContext:
+    def _make_tool_context(
+        self,
+        *,
+        client_location: dict | None = None,
+        session_id: str | None = None,
+    ) -> ToolContext:
         vision_fn = self.llm.vision_ask if (self.llm.vision_client is not None) else None
         return ToolContext(
             user_id=self.user_id,
+            session_id=session_id or self.store.session,
             client_location=client_location,
             default_city=config.AMAP_CITY,
             amap_key=config.AMAP_KEY,
@@ -441,8 +447,9 @@ class ChatService:
         *,
         client_location: dict | None = None,
         allowed_tools: set[str] | None = None,
+        session_id: str | None = None,
     ) -> Iterator[dict[str, Any]]:
-        ctx = self._make_tool_context(client_location=client_location)
+        ctx = self._make_tool_context(client_location=client_location, session_id=session_id)
         used_tools: list[dict] = []
         call_kw: dict[str, Any] = {"registry": self.tools, "tool_ctx": ctx}
         if allowed_tools is not None:
@@ -473,11 +480,15 @@ class ChatService:
         multi_message: bool = False,
         client_location: dict | None = None,
         allowed_tools: set[str] | None = None,
+        session_id: str | None = None,
     ) -> tuple[str, list[str], list[dict]]:
         chunks: list[str] = []
         tool_trace: list[dict] = []
         for ev in self.stream_turn(
-            messages, client_location=client_location, allowed_tools=allowed_tools,
+            messages,
+            client_location=client_location,
+            allowed_tools=allowed_tools,
+            session_id=session_id,
         ):
             ev_type = ev.get("type")
             if ev_type == "delta":
@@ -520,6 +531,7 @@ class ChatService:
             multi_message=multi_message,
             client_location=client_location,
             allowed_tools=allowed_tools,
+            session_id=sid,
         )
         if run_background:
             note = self.finish_turn(user_message, clean, session_id=sid)

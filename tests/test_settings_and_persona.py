@@ -91,7 +91,7 @@ class V2ApiSmokeTests(unittest.TestCase):
                 with TestClient(app, client=("127.0.0.1", 50000)) as client:
                     health = client.get("/api/healthz").json()
                     self.assertFalse(health["keys_ready"])
-                    self.assertEqual(health["version"], "2.0")
+                    self.assertEqual(health["version"], "2.1")
                     self.assertEqual(set(health["layers"]["layers"].keys()),
                                      {"memory_write", "summary", "recall", "tools"})
 

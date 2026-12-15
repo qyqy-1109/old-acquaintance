@@ -11,14 +11,19 @@ router = APIRouter(prefix="/api/search", tags=["search"])
 
 
 @router.get("")
-def search(request: Request, q: str = Query(..., min_length=1, max_length=80)) -> dict:
+def search(
+    request: Request,
+    q: str = Query(..., min_length=1, max_length=80),
+    all_sessions: bool = False,
+) -> dict:
     query = q.strip()
     if not query:
         return {"query": "", "memories": [], "world": [], "messages": []}
     service = svc(request)
     memories = service.store.search_memories(query, embed_fn=None, limit=10, touch_hits=False)
     world_hits = service.world.search(query, embed_fn=None, limit=10)
-    message_rows = service.store.search_messages(query, limit=20)
+    target_sid = None if all_sessions else service.store.session
+    message_rows = service.store.search_messages(query, limit=20, session_id=target_sid)
     titles = {item["id"]: item["title"] for item in service.sessions()["items"]}
     return {
         "query": query,
