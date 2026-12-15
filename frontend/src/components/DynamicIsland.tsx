@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   CloudSun,
@@ -42,6 +42,16 @@ function accentForTool(tool?: string): { dot: string; glow: string; Icon: typeof
   return { dot: "#e5954a", glow: "rgba(229,149,74,0.7)", Icon: Sparkles };
 }
 
+const ISLAND_SPRING = {
+  type: "spring" as const,
+  stiffness: 340,
+  damping: 30,
+  mass: 0.78,
+};
+
+// 灵动岛左右内边距（px-3.5 * 2 = 28px）
+const PILL_PADDING_X = 28;
+
 export function DynamicIsland({
   kernelName,
   status,
@@ -55,7 +65,14 @@ export function DynamicIsland({
   onLogout,
 }: DynamicIslandProps) {
   const [expanded, setExpanded] = useState(false);
+  const [triggerWidth, setTriggerWidth] = useState(0);
+  const [trayWidth, setTrayWidth] = useState(0);
+  const [springReady, setSpringReady] = useState(false);
+
   const islandRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const trayRef = useRef<HTMLDivElement | null>(null);
+  const leaveTimerRef = useRef<number | null>(null);
 
   const isWorking = status.mode === "working";
   const showStatus = status.mode !== "idle";
@@ -67,6 +84,37 @@ export function DynamicIsland({
   useEffect(() => {
     if (isWorking) setExpanded(false);
   }, [isWorking]);
+
+  useEffect(() => {
+    return () => {
+      if (leaveTimerRef.current) window.clearTimeout(leaveTimerRef.current);
+    };
+  }, []);
+
+  // 精确测量触发区与快捷动作托盘的自然宽度，用单一弹簧驱动外胶囊 width（零 layout FLIP 变形、零挂载抖动）
+  useLayoutEffect(() => {
+    const measure = () => {
+      if (triggerRef.current) {
+        setTriggerWidth(Math.ceil(triggerRef.current.getBoundingClientRect().width));
+      }
+      if (trayRef.current) {
+        setTrayWidth(Math.ceil(trayRef.current.scrollWidth));
+      }
+    };
+    measure();
+    const raf = window.requestAnimationFrame(() => setSpringReady(true));
+
+    if (typeof ResizeObserver === "undefined") {
+      return () => window.cancelAnimationFrame(raf);
+    }
+    const ro = new ResizeObserver(measure);
+    if (triggerRef.current) ro.observe(triggerRef.current);
+    if (trayRef.current) ro.observe(trayRef.current);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, [kernelName, status.label, showStatus, demo]);
 
   useEffect(() => {
     if (!isExpanded) return;
@@ -86,18 +134,90 @@ export function DynamicIsland({
     };
   }, [isExpanded]);
 
+  function handleMouseEnter() {
+    if (leaveTimerRef.current) {
+      window.clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+  }
+
+  function handleMouseLeave() {
+    if (!isExpanded) return;
+    if (leaveTimerRef.current) window.clearTimeout(leaveTimerRef.current);
+    // 260ms 宽容延迟，鼠标偶尔擦过边缘不会生硬秒缩
+    leaveTimerRef.current = window.setTimeout(() => {
+      setExpanded(false);
+    }, 260);
+  }
+
   const logoutLabel = demo ? "退出演示" : "退出登录";
+  const measuredTarget = triggerWidth > 0 ? triggerWidth + (isExpanded ? trayWidth : 0) + PILL_PADDING_X : undefined;
+
+  const actions = [
+    {
+      key: "sessions",
+      label: "切换会话",
+      title: "切换会话",
+      onClick: () => { setExpanded(false); onOpenSessions(); },
+      icon: <MessagesSquare className="size-3.5" />,
+      hoverClass: "hover:text-white",
+    },
+    {
+      key: "search",
+      label: "搜索记忆与对话",
+      title: "搜索记忆与对话（Ctrl/Cmd+K）",
+      onClick: () => { setExpanded(false); onOpenSearch(); },
+      icon: <Search className="size-3.5" />,
+      hoverClass: "hover:text-white",
+    },
+    {
+      key: "tts",
+      label: ttsEnabled ? "关闭语音朗读" : "开启语音朗读",
+      title: ttsEnabled ? "关闭语音朗读" : "开启语音朗读",
+      onClick: onToggleTts,
+      icon: ttsEnabled ? <Volume2 className="size-3.5 text-[#67c2ad]" /> : <VolumeX className="size-3.5" />,
+      hoverClass: "hover:text-white",
+    },
+    {
+      key: "settings",
+      label: "模型与视觉/地图设置",
+      title: "模型与视觉/地图设置",
+      onClick: () => { setExpanded(false); onOpenSettings(); },
+      icon: <KeyRound className="size-3.5 text-[#e8a054]" />,
+      hoverClass: "hover:text-white",
+    },
+    {
+      key: "splash",
+      label: "重放推窗见光开屏",
+      title: "重放「推窗见光」开屏",
+      onClick: () => { setExpanded(false); onReplaySplash(); },
+      icon: <Sun className="size-3.5 text-[#f2c078]" />,
+      hoverClass: "hover:text-white",
+    },
+    {
+      key: "logout",
+      label: logoutLabel,
+      title: logoutLabel,
+      onClick: () => { setExpanded(false); onLogout(); },
+      icon: <LogOut className="size-3.5" />,
+      hoverClass: "hover:text-[#f2a6b3]",
+    },
+  ];
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-4">
       <motion.div
         ref={islandRef}
-        layout
-        transition={{ type: "spring", duration: 0.38, bounce: 0 }}
-        onMouseLeave={() => setExpanded(false)}
-        className="dynamic-island pointer-events-auto flex max-w-[calc(100vw-2rem)] items-center gap-2.5 overflow-hidden rounded-full px-3.5 py-2 text-xs text-[#f6f3ec]"
+        initial={false}
+        animate={measuredTarget ? { width: measuredTarget } : undefined}
+        transition={springReady ? ISLAND_SPRING : { duration: 0 }}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        style={{ willChange: "width" }}
+        className="dynamic-island pointer-events-auto flex h-10 max-w-[calc(100vw-2rem)] items-center overflow-hidden rounded-full px-3.5 text-xs text-[#f6f3ec]"
       >
         <button
+          ref={triggerRef}
           type="button"
           disabled={isWorking}
           aria-expanded={isExpanded}
@@ -105,8 +225,8 @@ export function DynamicIsland({
           onClick={() => {
             if (!isWorking) setExpanded(v => !v);
           }}
-          className="pressable flex min-w-0 items-center gap-2.5 text-left disabled:cursor-default"
-          title={isWorking ? status.label : "展开快捷操作"}
+          className="pressable flex shrink-0 items-center gap-2.5 text-left disabled:cursor-default"
+          title={isWorking ? status.label : isExpanded ? "收起快捷操作" : "展开快捷操作"}
         >
           {/* 多色呼吸光点 */}
           <span className="relative flex size-2.5 shrink-0 items-center justify-center">
@@ -119,7 +239,7 @@ export function DynamicIsland({
               />
             )}
             <span
-              className="relative size-2 rounded-full"
+              className="relative size-2 rounded-full transition-colors duration-200"
               style={{
                 backgroundColor: status.mode === "error" ? "#e07b88" : accent.dot,
                 boxShadow: `0 0 10px ${status.mode === "error" ? "rgba(224,123,136,0.7)" : accent.glow}`,
@@ -134,8 +254,8 @@ export function DynamicIsland({
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-                className="flex min-w-0 items-center gap-1.5 font-medium tracking-wide"
+                transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
+                className="flex max-w-[220px] items-center gap-1.5 whitespace-nowrap font-medium tracking-wide"
               >
                 <StatusIcon className="size-3.5 shrink-0" style={{ color: accent.dot }} />
                 <span className="truncate">{status.label}</span>
@@ -146,8 +266,8 @@ export function DynamicIsland({
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
-                transition={{ duration: 0.2 }}
-                className="truncate font-medium tracking-wider text-[#f3efe6]"
+                transition={{ duration: 0.18 }}
+                className="whitespace-nowrap font-medium tracking-wider text-[#f3efe6]"
               >
                 {kernelName || "旧识"}
               </motion.span>
@@ -155,73 +275,52 @@ export function DynamicIsland({
           </AnimatePresence>
         </button>
 
-        {/* 点击灵动岛展开的极简快捷动作（仅 working 时锁定） */}
-        <AnimatePresence initial={false}>
-          {isExpanded && (
-            <motion.div
-              initial={{ opacity: 0, width: 0 }}
-              animate={{ opacity: 1, width: "auto" }}
-              exit={{ opacity: 0, width: 0 }}
-              transition={{ duration: 0.24, ease: [0.23, 1, 0.32, 1] }}
-              className="flex shrink-0 items-center gap-1 overflow-hidden border-l border-white/15 pl-2"
-            >
-              <button
+        {/* 常驻挂载的快捷动作托盘：零 DOM 挂载卡顿，随外胶囊单一弹簧丝滑显隐 */}
+        <motion.div
+          ref={trayRef}
+          aria-hidden={!isExpanded}
+          initial={false}
+          animate={{
+            opacity: isExpanded ? 1 : 0,
+            x: isExpanded ? 0 : -10,
+            scale: isExpanded ? 1 : 0.94,
+          }}
+          transition={
+            isExpanded
+              ? { duration: 0.24, delay: 0.04, ease: [0.23, 1, 0.32, 1] }
+              : { duration: 0.12, ease: [0.23, 1, 0.32, 1] }
+          }
+          style={{ willChange: "transform, opacity" }}
+          className={`flex shrink-0 items-center pl-2.5 ${
+            isExpanded ? "pointer-events-auto" : "pointer-events-none"
+          }`}
+        >
+          <span className="mr-2 h-3.5 w-px shrink-0 bg-white/15" aria-hidden="true" />
+          <div className="flex items-center gap-1">
+            {actions.map((act, idx) => (
+              <motion.button
+                key={act.key}
                 type="button"
-                onClick={() => { setExpanded(false); onOpenSessions(); }}
-                className="pressable rounded-full p-1.5 text-white/75 hover:bg-white/12 hover:text-white"
-                title="切换会话"
-                aria-label="切换会话"
+                tabIndex={isExpanded ? 0 : -1}
+                onClick={act.onClick}
+                animate={{
+                  opacity: isExpanded ? 1 : 0,
+                  scale: isExpanded ? 1 : 0.86,
+                }}
+                transition={
+                  isExpanded
+                    ? { duration: 0.2, delay: 0.04 + idx * 0.018, ease: [0.23, 1, 0.32, 1] }
+                    : { duration: 0.1, ease: "easeOut" }
+                }
+                className={`pressable rounded-full p-1.5 text-white/75 hover:bg-white/14 ${act.hoverClass}`}
+                title={act.title}
+                aria-label={act.label}
               >
-                <MessagesSquare className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => { setExpanded(false); onOpenSearch(); }}
-                className="pressable rounded-full p-1.5 text-white/75 hover:bg-white/12 hover:text-white"
-                title="搜索记忆与对话（Ctrl/Cmd+K）"
-                aria-label="搜索记忆与对话"
-              >
-                <Search className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={onToggleTts}
-                className="pressable rounded-full p-1.5 text-white/75 hover:bg-white/12 hover:text-white"
-                title={ttsEnabled ? "关闭语音朗读" : "开启语音朗读"}
-                aria-label={ttsEnabled ? "关闭语音朗读" : "开启语音朗读"}
-              >
-                {ttsEnabled ? <Volume2 className="size-3.5 text-[#67c2ad]" /> : <VolumeX className="size-3.5" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => { setExpanded(false); onOpenSettings(); }}
-                className="pressable rounded-full p-1.5 text-white/75 hover:bg-white/12 hover:text-white"
-                title="模型与视觉/地图设置"
-                aria-label="模型与视觉/地图设置"
-              >
-                <KeyRound className="size-3.5 text-[#e8a054]" />
-              </button>
-              <button
-                type="button"
-                onClick={() => { setExpanded(false); onReplaySplash(); }}
-                className="pressable rounded-full p-1.5 text-white/75 hover:bg-white/12 hover:text-white"
-                title="重放「推窗见光」开屏"
-                aria-label="重放推窗见光开屏"
-              >
-                <Sun className="size-3.5 text-[#f2c078]" />
-              </button>
-              <button
-                type="button"
-                onClick={() => { setExpanded(false); onLogout(); }}
-                className="pressable rounded-full p-1.5 text-white/75 hover:bg-white/12 hover:text-[#f2a6b3]"
-                title={logoutLabel}
-                aria-label={logoutLabel}
-              >
-                <LogOut className="size-3.5" />
-              </button>
-            </motion.div>
-          )}
-        </AnimatePresence>
+                {act.icon}
+              </motion.button>
+            ))}
+          </div>
+        </motion.div>
       </motion.div>
     </div>
   );
