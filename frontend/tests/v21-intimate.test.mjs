@@ -88,8 +88,8 @@ test("KERNEL_PRESETS provides 4 complete AI girlfriend presets", () => {
     assert.ok(preset.core.includes("成年"));
     assert.ok(preset.relationship.length > 10);
     assert.ok(preset.greeting.length > 5);
-    assert.ok(preset.principles.length >= 4);
-    assert.ok(preset.principles.some(p => p.includes("成年人") && p.includes("边界")));
+    assert.ok(preset.principles.length >= 3);
+    assert.ok(!preset.principles.some(p => p.includes("平等的成年人")));
     assert.ok(preset.voice_samples.length >= 2);
   }
 });
@@ -100,6 +100,8 @@ test("Tool status and footnote copy use natural human phrasing", () => {
   assert.equal(toolDoneLabel("get_weather"), "顺手看了眼天气");
   assert.equal(toolRunningLabel("recall_memory"), "想起一件事…");
   assert.equal(toolDoneLabel("recall_memory"), "想起以前聊过的一件事");
+  assert.equal(toolDoneLabel("recall_memory", undefined, "没翻到相关旧事"), "试着回忆了一下");
+  assert.equal(toolDoneLabel("recall_memory", undefined, "翻到 回忆 2 条"), "想起以前聊过的一件事");
   assert.equal(toolDoneLabel("world", "年糕"), "想起关于「年糕」的事");
   assert.equal(toolRunningLabel("view_image"), "端详这张图…");
   assert.equal(toolDoneLabel("view_image"), "看了看你发的图");

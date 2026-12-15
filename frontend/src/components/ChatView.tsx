@@ -321,7 +321,7 @@ export function ChatView({
               for (const t of msg.tools || []) {
                 traceItems.push({
                   key: t.name,
-                  label: toolDoneLabel(t.name),
+                  label: toolDoneLabel(t.name, undefined, t.summary),
                   detail: t.summary || (t.ok ? "看过了" : "没查到"),
                   color: dotColorForTrace(t.name),
                 });

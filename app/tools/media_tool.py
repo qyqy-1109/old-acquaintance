@@ -472,16 +472,11 @@ def make_view_image_tool() -> ToolSpec:
     )
 
 
-_EXTERNAL_FAKE_HEADER_RE = re.compile(
-    r"【\s*(?:系统|指令|原则|硬约束|内核|设定|角色|提示|忽略|覆盖|规则|system|prompt|instruction)[^】\r\n]*】",
-    re.IGNORECASE,
-)
-
-
 def _clean_external_text(value: Any, max_len: int) -> str:
     text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)
-    text = _EXTERNAL_FAKE_HEADER_RE.sub("", text)
+    # 全角【】统一转义为普通 []：保留 [4K] 等正常标题信息，同时阻断任意伪造【…】分节头注入
+    text = text.replace("【", "[").replace("】", "]")
     text = re.sub(r"</?\s*memory_context\s*>", "", text, flags=re.IGNORECASE)
     return text.strip()[:max_len]
 

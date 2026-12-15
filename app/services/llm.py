@@ -436,7 +436,14 @@ def _summarize_tool_result(name: str, result: dict[str, Any]) -> str:
         n_w = len(result.get("world") or [])
         n_m = len(result.get("memories") or [])
         n_h = len(result.get("history") or [])
-        return f"印象 {n_w} · 记忆 {n_m} · 聊天记录 {n_h}"
+        parts: list[str] = []
+        if n_w:
+            parts.append(f"小本本 {n_w} 条")
+        if n_m:
+            parts.append(f"回忆 {n_m} 条")
+        if n_h:
+            parts.append(f"旧聊天 {n_h} 条")
+        return "翻到 " + " · ".join(parts) if parts else "没翻到相关旧事"
     if name == "view_image":
         return f"看了图片 {result.get('filename', '')}".strip()
     if name == "watch_video":
