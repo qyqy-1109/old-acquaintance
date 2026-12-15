@@ -44,13 +44,10 @@ function accentForTool(tool?: string): { dot: string; glow: string; Icon: typeof
 
 const ISLAND_SPRING = {
   type: "spring" as const,
-  stiffness: 340,
+  stiffness: 360,
   damping: 30,
   mass: 0.78,
 };
-
-// 灵动岛左右内边距（px-3.5 * 2 = 28px）
-const PILL_PADDING_X = 28;
 
 export function DynamicIsland({
   kernelName,
@@ -65,13 +62,10 @@ export function DynamicIsland({
   onLogout,
 }: DynamicIslandProps) {
   const [expanded, setExpanded] = useState(false);
-  const [triggerWidth, setTriggerWidth] = useState(0);
-  const [trayWidth, setTrayWidth] = useState(0);
-  const [springReady, setSpringReady] = useState(false);
+  const [trayWidth, setTrayWidth] = useState(208);
 
   const islandRef = useRef<HTMLDivElement | null>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const trayRef = useRef<HTMLDivElement | null>(null);
+  const trayInnerRef = useRef<HTMLDivElement | null>(null);
   const leaveTimerRef = useRef<number | null>(null);
 
   const isWorking = status.mode === "working";
@@ -91,30 +85,20 @@ export function DynamicIsland({
     };
   }, []);
 
-  // 精确测量触发区与快捷动作托盘的自然宽度，用单一弹簧驱动外胶囊 width（零 layout FLIP 变形、零挂载抖动）
+  // 测量内托盘自然宽度，只驱动内托盘从 0 <-> trayWidth 单一弹簧伸缩（外胶囊自然贴合，收起时严格 0px 绝不留黑条）
   useLayoutEffect(() => {
     const measure = () => {
-      if (triggerRef.current) {
-        setTriggerWidth(Math.ceil(triggerRef.current.getBoundingClientRect().width));
-      }
-      if (trayRef.current) {
-        setTrayWidth(Math.ceil(trayRef.current.scrollWidth));
+      if (trayInnerRef.current) {
+        const w = Math.ceil(trayInnerRef.current.scrollWidth);
+        if (w > 0) setTrayWidth(w);
       }
     };
     measure();
-    const raf = window.requestAnimationFrame(() => setSpringReady(true));
-
-    if (typeof ResizeObserver === "undefined") {
-      return () => window.cancelAnimationFrame(raf);
-    }
+    if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(measure);
-    if (triggerRef.current) ro.observe(triggerRef.current);
-    if (trayRef.current) ro.observe(trayRef.current);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      ro.disconnect();
-    };
-  }, [kernelName, status.label, showStatus, demo]);
+    if (trayInnerRef.current) ro.observe(trayInnerRef.current);
+    return () => ro.disconnect();
+  }, [demo]);
 
   useEffect(() => {
     if (!isExpanded) return;
@@ -144,14 +128,12 @@ export function DynamicIsland({
   function handleMouseLeave() {
     if (!isExpanded) return;
     if (leaveTimerRef.current) window.clearTimeout(leaveTimerRef.current);
-    // 260ms 宽容延迟，鼠标偶尔擦过边缘不会生硬秒缩
     leaveTimerRef.current = window.setTimeout(() => {
       setExpanded(false);
     }, 260);
   }
 
   const logoutLabel = demo ? "退出演示" : "退出登录";
-  const measuredTarget = triggerWidth > 0 ? triggerWidth + (isExpanded ? trayWidth : 0) + PILL_PADDING_X : undefined;
 
   const actions = [
     {
@@ -206,18 +188,13 @@ export function DynamicIsland({
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-4">
-      <motion.div
+      <div
         ref={islandRef}
-        initial={false}
-        animate={measuredTarget ? { width: measuredTarget } : undefined}
-        transition={springReady ? ISLAND_SPRING : { duration: 0 }}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
-        style={{ willChange: "width" }}
         className="dynamic-island pointer-events-auto flex h-10 max-w-[calc(100vw-2rem)] items-center overflow-hidden rounded-full px-3.5 text-xs text-[#f6f3ec]"
       >
         <button
-          ref={triggerRef}
           type="button"
           disabled={isWorking}
           aria-expanded={isExpanded}
@@ -275,53 +252,60 @@ export function DynamicIsland({
           </AnimatePresence>
         </button>
 
-        {/* 常驻挂载的快捷动作托盘：零 DOM 挂载卡顿，随外胶囊单一弹簧丝滑显隐 */}
+        {/* 单一弹簧伸缩槽：收起严格 0px（零留白），展开平滑撑开到精确 trayWidth */}
         <motion.div
-          ref={trayRef}
           aria-hidden={!isExpanded}
           initial={false}
-          animate={{
-            opacity: isExpanded ? 1 : 0,
-            x: isExpanded ? 0 : -10,
-            scale: isExpanded ? 1 : 0.94,
-          }}
-          transition={
-            isExpanded
-              ? { duration: 0.24, delay: 0.04, ease: [0.23, 1, 0.32, 1] }
-              : { duration: 0.12, ease: [0.23, 1, 0.32, 1] }
-          }
-          style={{ willChange: "transform, opacity" }}
-          className={`flex shrink-0 items-center pl-2.5 ${
-            isExpanded ? "pointer-events-auto" : "pointer-events-none"
-          }`}
+          animate={{ width: isExpanded ? trayWidth : 0 }}
+          transition={ISLAND_SPRING}
+          style={{ willChange: "width" }}
+          className={`overflow-hidden ${isExpanded ? "pointer-events-auto" : "pointer-events-none"}`}
         >
-          <span className="mr-2 h-3.5 w-px shrink-0 bg-white/15" aria-hidden="true" />
-          <div className="flex items-center gap-1">
-            {actions.map((act, idx) => (
-              <motion.button
-                key={act.key}
-                type="button"
-                tabIndex={isExpanded ? 0 : -1}
-                onClick={act.onClick}
-                animate={{
-                  opacity: isExpanded ? 1 : 0,
-                  scale: isExpanded ? 1 : 0.86,
-                }}
-                transition={
-                  isExpanded
-                    ? { duration: 0.2, delay: 0.04 + idx * 0.018, ease: [0.23, 1, 0.32, 1] }
-                    : { duration: 0.1, ease: "easeOut" }
-                }
-                className={`pressable rounded-full p-1.5 text-white/75 hover:bg-white/14 ${act.hoverClass}`}
-                title={act.title}
-                aria-label={act.label}
-              >
-                {act.icon}
-              </motion.button>
-            ))}
-          </div>
+          <motion.div
+            ref={trayInnerRef}
+            initial={false}
+            animate={{
+              opacity: isExpanded ? 1 : 0,
+              x: isExpanded ? 0 : -8,
+              scale: isExpanded ? 1 : 0.95,
+            }}
+            transition={
+              isExpanded
+                ? { duration: 0.22, delay: 0.03, ease: [0.23, 1, 0.32, 1] }
+                : { duration: 0.11, ease: "easeOut" }
+            }
+            style={{ willChange: "transform, opacity" }}
+            className="flex w-max items-center pl-2.5"
+          >
+            <span className="mr-2 h-3.5 w-px shrink-0 bg-white/15" aria-hidden="true" />
+            <div className="flex items-center gap-1">
+              {actions.map((act, idx) => (
+                <motion.button
+                  key={act.key}
+                  type="button"
+                  tabIndex={isExpanded ? 0 : -1}
+                  onClick={act.onClick}
+                  initial={false}
+                  animate={{
+                    opacity: isExpanded ? 1 : 0,
+                    scale: isExpanded ? 1 : 0.88,
+                  }}
+                  transition={
+                    isExpanded
+                      ? { duration: 0.18, delay: 0.03 + idx * 0.015, ease: [0.23, 1, 0.32, 1] }
+                      : { duration: 0.09, ease: "easeOut" }
+                  }
+                  className={`pressable rounded-full p-1.5 text-white/75 hover:bg-white/14 ${act.hoverClass}`}
+                  title={act.title}
+                  aria-label={act.label}
+                >
+                  {act.icon}
+                </motion.button>
+              ))}
+            </div>
+          </motion.div>
         </motion.div>
-      </motion.div>
+      </div>
     </div>
   );
 }
