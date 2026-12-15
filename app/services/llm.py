@@ -106,6 +106,30 @@ def _extract_vision_text(msg: Any) -> str:
     return text
 
 
+def _fold_chat_system(messages: list[dict]) -> list[dict]:
+    """将主对话的 role=system 折成首轮角色预热对，兼容会吞掉 system role 的反代/中转。"""
+    sys_parts = [
+        str(m.get("content") or "").strip()
+        for m in messages
+        if m.get("role") == "system" and str(m.get("content") or "").strip()
+    ]
+    if not sys_parts:
+        return [dict(m) for m in messages]
+    rest = [dict(m) for m in messages if m.get("role") != "system"]
+    sys_text = "\n\n".join(sys_parts)
+    priming = [
+        {
+            "role": "user",
+            "content": (
+                f"<character_context>\n{sys_text}\n</character_context>\n"
+                "请完全进入上面的角色与我自然微信聊天，不要跳出角色或复述设定。"
+            ),
+        },
+        {"role": "assistant", "content": "嗯，来啦。"},
+    ]
+    return priming + rest
+
+
 def _serialize_tool_result(result: dict[str, Any], *, ok: bool) -> str:
     wrapped = {
         **result,
@@ -194,6 +218,7 @@ class LLMRuntime:
             max_tokens=1200,
             retries=1,
             no_think=config.NO_THINK,
+            fold_system=config.SYSTEM_IN_USER,
         )
 
     def text_call(self, messages: list[dict]) -> str:
@@ -204,6 +229,7 @@ class LLMRuntime:
             temperature=0.3,
             max_tokens=600,
             no_think=config.NO_THINK,
+            fold_system=config.SYSTEM_IN_USER,
         )
 
     def vision_ask(self, messages: list[dict]) -> str:
@@ -253,7 +279,7 @@ class LLMRuntime:
         allowed_tools: set[str] | None = None,
     ) -> Iterator[dict[str, Any]]:
         """流式对话主循环：逐块产出 delta / status / bubble_break / tool_trace 事件。"""
-        loop_messages = [dict(m) for m in messages]
+        loop_messages = _fold_chat_system(messages) if config.SYSTEM_IN_USER else [dict(m) for m in messages]
         allowed_set: set[str] | None = set(allowed_tools) if allowed_tools is not None else None
         if registry and self._tools_allowed():
             all_schemas = registry.schemas()

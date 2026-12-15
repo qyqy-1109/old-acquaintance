@@ -55,7 +55,7 @@ def _try_tail_repair(raw: str) -> dict | None:
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 
 
-def _fold_system_into_user(messages: list[dict]) -> list[dict]:
+def _fold_system_into_user(messages: list[dict], *, json_hint: bool = True) -> list[dict]:
     """把 system 消息合入首条 user 消息，兜底兼容会吞掉 role=system 的逆向/中转代理。"""
     sys_parts = [
         str(m.get("content") or "").strip()
@@ -66,7 +66,7 @@ def _fold_system_into_user(messages: list[dict]) -> list[dict]:
         return [dict(m) for m in messages]
     prefix = "\n\n".join(sys_parts)
     rest = [dict(m) for m in messages if m.get("role") != "system"]
-    suffix = "\n\n请严格只输出上述格式的纯 JSON 对象，不要附加任何解释或评论："
+    suffix = "\n\n请严格只输出上述格式的纯 JSON 对象，不要附加任何解释或评论：" if json_hint else ""
     for msg in rest:
         if msg.get("role") == "user":
             body = str(msg.get("content") or "").strip()
@@ -168,10 +168,12 @@ def _create(client, model: str, messages: list[dict], temperature: float,
 
 
 def chat_text(client, model: str, messages: list[dict], temperature: float = 0.7,
-              max_tokens: int = 800, no_think: bool = False) -> str:
-    """要一段普通文本（不是 JSON）时用这个，比如开场白。失败返回空串，由调用方兜底。"""
+              max_tokens: int = 800, no_think: bool = False,
+              fold_system: bool = False) -> str:
+    """要一段普通文本（不是 JSON）时用这个，比如摘要。失败返回空串，由调用方兜底。"""
+    req_messages = _fold_system_into_user(messages, json_hint=False) if fold_system else messages
     try:
-        resp = _create(client, model, messages, temperature, max_tokens, no_think)
+        resp = _create(client, model, req_messages, temperature, max_tokens, no_think)
     except Exception as exc:
         log.warning("调用失败：%s: %s", type(exc).__name__, exc)
         return ""
@@ -181,7 +183,7 @@ def chat_text(client, model: str, messages: list[dict], temperature: float = 0.7
 
 def chat_json(client, model: str, messages: list[dict], temperature: float = 0.2,
               max_tokens: int = 2000, retries: int = 0,
-              no_think: bool = False) -> tuple[dict | None, str]:
+              no_think: bool = False, fold_system: bool = False) -> tuple[dict | None, str]:
     """调一次模型并要求它返回 JSON，返回 (解析结果, 错误说明)。
 
     结果不为 None 时错误说明是空串；为 None 时错误说明可以直接打给用户看。
@@ -194,8 +196,8 @@ def chat_json(client, model: str, messages: list[dict], temperature: float = 0.2
     has_system = any(m.get("role") == "system" for m in messages)
     for attempt in range(retries + 1):
         req_messages = (
-            _fold_system_into_user(messages)
-            if (attempt > 0 and has_system)
+            _fold_system_into_user(messages, json_hint=True)
+            if (has_system and (fold_system or attempt > 0))
             else messages
         )
         try:

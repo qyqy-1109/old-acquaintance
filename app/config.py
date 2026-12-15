@@ -144,12 +144,13 @@ AMAP_KEY = ""
 AMAP_CITY = ""
 AMAP_BASE_URL = ""
 GEO_LOCAL_ENABLED = False
+SYSTEM_IN_USER = False
 
 
 def _refresh_runtime_vars() -> None:
     """从当前环境变量与 settings_store.DEFAULTS 刷新所有运行期配置常量。"""
     global API_KEY, BASE_URL, CHAT_API_KEY, CHAT_BASE_URL, CHAT_NO_THINK
-    global CHAT_TEMPERATURE, CHAT_TOP_P
+    global CHAT_TEMPERATURE, CHAT_TOP_P, SYSTEM_IN_USER
     global EMBED_API_KEY, EMBED_BASE_URL, MODEL, EMBED_MODEL, EMBED_DIMENSIONS, EXTRACT_MODEL
     global VISION_API_KEY, VISION_BASE_URL, VISION_MODEL
     global TTS_ENABLED, TTS_WS_URL, TTS_API_KEY, TTS_MODEL, TTS_VOICE
@@ -167,6 +168,7 @@ def _refresh_runtime_vars() -> None:
     CHAT_API_KEY = os.environ.get("WB_CHAT_API_KEY") or ""
     CHAT_BASE_URL = os.environ.get("WB_CHAT_BASE_URL") or BASE_URL
     CHAT_NO_THINK = os.environ.get("WB_CHAT_NO_THINK", defaults["WB_CHAT_NO_THINK"])
+    SYSTEM_IN_USER = _env_bool("WB_SYSTEM_IN_USER", defaults["WB_SYSTEM_IN_USER"] != "0")
     CHAT_TEMPERATURE = _env_float("WB_CHAT_TEMPERATURE", 0.88, low=0.0, high=2.0)
     CHAT_TOP_P = _env_float("WB_CHAT_TOP_P", 0.92, low=0.0, high=1.0)
     MODEL = os.environ.get("WB_MODEL") or defaults["WB_MODEL"]

@@ -693,6 +693,44 @@ class V21ReviewHardeningTests(unittest.TestCase):
             self.assertEqual(res.json().get("version"), "2.1")
             self.assertEqual(os.path.abspath(config.DATA_DIR), os.path.abspath(self.data_dir))
 
+    def test_system_in_user_toggle_folds_chat_and_extract_messages(self):
+        seen_chat = []
+        seen_bg = []
+
+        def fake_chat_create(**kw):
+            seen_chat.append(kw["messages"])
+            return iter([SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="在呢", tool_calls=None))])])
+
+        def fake_bg_create(**kw):
+            seen_bg.append(kw["messages"])
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content='{"facts": ["ok"]}'))])
+
+        fake_chat = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fake_chat_create)))
+        fake_bg = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fake_bg_create)))
+        rt = LLMRuntime(chat_client=fake_chat, bg_client=fake_bg, embed_client=fake_bg)
+
+        with patch.object(config, "SYSTEM_IN_USER", True):
+            events = list(rt.stream_turn([
+                {"role": "system", "content": "你是周念。"},
+                {"role": "user", "content": "加班好累"},
+            ]))
+            self.assertTrue(any(e.get("text") == "在呢" for e in events))
+            self.assertEqual(len(seen_chat), 1)
+            self.assertTrue(all(m["role"] != "system" for m in seen_chat[0]))
+            self.assertIn("你是周念。", seen_chat[0][0]["content"])
+            self.assertEqual(seen_chat[0][1]["role"], "assistant")
+            self.assertEqual(seen_chat[0][2]["content"], "加班好累")
+
+            data, err = rt.json_call([
+                {"role": "system", "content": "返回JSON"},
+                {"role": "user", "content": "聊天记录"},
+            ])
+            self.assertEqual(err, "")
+            self.assertEqual(data, {"facts": ["ok"]})
+            self.assertEqual(len(seen_bg), 1)
+            self.assertTrue(all(m["role"] != "system" for m in seen_bg[0]))
+            self.assertIn("返回JSON", seen_bg[0][0]["content"])
+
 
 if __name__ == "__main__":
     unittest.main()

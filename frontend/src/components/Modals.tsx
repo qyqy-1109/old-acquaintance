@@ -142,7 +142,15 @@ const SETTING_FIELDS: Array<{
   section: string;
   accent: string;
   Icon: typeof KeyRound;
-  items: Array<{ key: string; label: string; secret?: boolean; placeholder?: string; toggle?: boolean }>;
+  items: Array<{
+    key: string;
+    label: string;
+    secret?: boolean;
+    placeholder?: string;
+    toggle?: boolean;
+    onDesc?: string;
+    offDesc?: string;
+  }>;
 }> = [
   {
     section: "主对话与 Embedding 模型",
@@ -156,6 +164,13 @@ const SETTING_FIELDS: Array<{
       { key: "WB_EMBED_API_KEY", label: "Embedding API Key", secret: true, placeholder: "必填：Embedding 向量服务 API Key" },
       { key: "WB_EMBED_BASE_URL", label: "Embedding Base URL" },
       { key: "WB_EMBED_MODEL", label: "Embedding 模型名" },
+      {
+        key: "WB_SYSTEM_IN_USER",
+        label: "兼容吞 system 的代理/反代",
+        toggle: true,
+        onDesc: "已开启，角色设定自动折入首轮对话",
+        offDesc: "已关闭（标准接口无需开启）",
+      },
     ],
   },
   {
@@ -183,7 +198,13 @@ const SETTING_FIELDS: Array<{
     Icon: Volume2,
     items: [
       { key: "WB_TTS_API_KEY", label: "TTS API Key", secret: true, placeholder: "DashScope / Qwen Audio 语音 Key（留空复用 Embedding Key）" },
-      { key: "WB_TTS_ENABLED", label: "启用流式语音朗读", toggle: true },
+      {
+        key: "WB_TTS_ENABLED",
+        label: "启用流式语音朗读",
+        toggle: true,
+        onDesc: "已启用，流式回复时自动播音",
+        offDesc: "已关闭",
+      },
     ],
   },
 ];
@@ -411,7 +432,7 @@ export function SettingsModal({
                             <div className="min-w-0">
                               <p className="text-[11.5px] font-medium text-ink">{item.label}</p>
                               <p className="mt-0.5 text-[10.5px] text-faint">
-                                {envLocked ? "env 托管" : checked ? "已启用，流式回复时自动播音" : "已关闭"}
+                                {envLocked ? "env 托管" : checked ? (item.onDesc || "已开启") : (item.offDesc || "已关闭")}
                               </p>
                             </div>
                             <button
