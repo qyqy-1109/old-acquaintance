@@ -12,6 +12,11 @@
 memory.db
 memory.db-wal
 memory.db-shm
+memory_v2.db
+memory_v2.db-wal
+memory_v2.db-shm
+kernel.json
+_tmp_media/
 settings.json
 avatar.bin
 # 迁移/调参前留下的**记忆快照**（如 memory.db.bak-dim2048）：里面是真实对话，

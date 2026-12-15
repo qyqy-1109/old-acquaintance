@@ -2,8 +2,8 @@
 """进程内的层状态：让每一层能回答“没触发 / 正常 / 坏了”。
 
 为什么单独做注册表：过去的日志只有 WARNING，没有“这一层现在是什么状态”。
-summary 没触发、continuity 被 try/except 跳过、growth 没有文件，在日志里都只是
-不同形状的安静。health 需要的是固定词表：
+summary 没触发、memory_write 降级、tools 尚未调用，在日志里都只是不同形状的安静。
+health 需要的是固定词表：
 
     ok        最近一次执行成功
     empty     正常运行，但还没到触发条件 / 还没有内容
@@ -11,8 +11,8 @@ summary 没触发、continuity 被 try/except 跳过、growth 没有文件，在
     disabled  功能被关闭或尚未实现
     unknown   还没有运行记录
 
-按 user_id 隔离；`/api/state` 返回当前用户的快照，`/api/healthz` 只返回聚合计数，
-不暴露用户 id。状态是进程内的“当前值”，历史仍以 events 表为准。
+按 user_id 隔离；`/api/state` 返回当前用户的四层快照（memory_write / summary / recall / tools），
+`/api/healthz` 只返回聚合计数，不暴露用户 id。状态仅保存进程内的“当前值”。
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import threading
 import time
 from typing import Any
 
-LAYERS = ("memory_write", "summary", "recall", "continuity", "growth", "episode")
+LAYERS = ("memory_write", "summary", "recall", "tools")
 STATUSES = ("ok", "empty", "degraded", "disabled", "unknown")
 
 # 单层严重度：degraded 最差；disabled 是设计状态，不应把整体拖成 unhealthy。
@@ -65,7 +65,7 @@ def mark(user_id: str | None, layer: str, status: str, detail: str = "",
 
 
 def snapshot(user_id: str | None) -> dict[str, dict[str, Any]]:
-    """当前用户的六层状态；没跑过的层返回 unknown，而不是缺席。"""
+    """当前用户的四层状态；没跑过的层返回 unknown，而不是缺席。"""
     uid = _uid(user_id)
     with _LOCK:
         stored = _STATE.get(uid, {})
@@ -111,6 +111,6 @@ def aggregate() -> dict[str, Any]:
 
 
 def clear() -> None:
-    """测试隔离用：清空进程内的状态，不影响数据库 events。"""
+    """测试隔离用：清空进程内的状态。"""
     with _LOCK:
         _STATE.clear()

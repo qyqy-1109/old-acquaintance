@@ -1,6 +1,6 @@
-# 构建镜像时**排除**的东西。
-# 最要紧的一条是 .env：密钥绝不能烘进镜像层（镜像层是可以被翻出来的，
-# 而且一旦推送到 registry，就等于把 key 发出去了）。运行时用 --env-file 或环境变量传。
+# 构建镜像时排除的内容（与 .gitignore 保持对齐，防止密钥与用户隐私落入构建上下文）。
+# 注意：刻意保留 `frontend/`、`package.json`、`package-lock.json`，
+# 以便 Dockerfile Stage 1 编译最新前端静态资源。
 
 # ===== 密钥（绝不进镜像）=====
 .env
@@ -8,18 +8,20 @@
 *.pem
 *.key
 
-# ===== 运行时数据（用户隐私；镜像里不该有别人的对话）=====
-memory.db
-memory.db-wal
-memory.db-shm
+# ===== 运行时数据与隐私（与 .gitignore 同步）=====
+memory.db*
+memory_v2.db*
+accounts.db*
+kernel.json*
+_tmp_media/
 settings.json
 avatar.bin
-# 迁移前留下的记忆快照（含真实对话）：文件名不带 .db 后缀，旧规则挡不住（T64 补）
-memory.db.bak*
 *.bak-*
-accounts.db
-personality.json
-personality.json.pending.json
+*.corrupt
+*.corrupt*
+life.json
+relationship.json
+personality.json*
 user_profile.json
 world.json
 emotion.json
@@ -30,26 +32,20 @@ data/
 users/
 logs/
 *.log
+life_repro_*/
 
 # ===== 评测与临时产物 =====
-benchmark/_bdata/
-benchmark/_pdata/
-benchmark/results/
+benchmark/
 _tmptest/
 *.tmp
 
-# ===== 前端构建链（运行时不依赖 Node：产物已在 app/views/assets/，见 D30）=====
-# 排掉它主要是为了让构建上下文别把上百 MB 的 node_modules 传进来；
-# 同时**与 .gitignore 对齐**：万一以后有人把 Dockerfile 改成 `COPY . .`，
-# 这里就是唯一挡住隐私数据的那道墙。
+# ===== 非运行时目录与本地依赖 =====
 node_modules/
-package.json
-package-lock.json
 scripts/
 tests/
 docs/
 
-# ===== 开发环境/版本控制 =====
+# ===== 开发环境 / 版本控制 / 缓存 =====
 .git/
 .gitignore
 __pycache__/
@@ -57,3 +53,7 @@ __pycache__/
 .venv/
 venv/
 .pytest_cache/
+.ruff_cache/
+.idea/
+.workbuddy/
+.agent/

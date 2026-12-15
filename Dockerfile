@@ -1,27 +1,37 @@
-# 旧识 —— 最小可部署镜像
+# 旧识 V2 —— 多阶段最小可部署镜像
 #
-# 三个设计约束（都来自这个项目自身）：
-#   1. 依赖只有 6 个包（见 requirements.txt），唯一的非标准库"新依赖"是 websockets。
-#   2. **密钥绝不烘进镜像**：用 `--env-file .env` 或真正的环境变量传进来（见 .dockerignore）。
-#   3. 数据目录必须挂出来：记忆库 / 人设 / 画像 / 日志都在里面，容器重建不能丢。
+# 设计约束：
+#   1. 多阶段构建：Stage 1 用 node:22-slim 编译 Plan E 前端（frontend/ -> app/views/），
+#      运行时镜像（python:3.13-slim）不携带 Node.js 与 node_modules。
+#   2. 运行时内置 ffmpeg（支撑 watch_video 短视频抽帧）；密钥绝不烘进镜像，
+#      通过 `--env-file .env` 或环境变量注入（隐私与运行时文件由 .dockerignore 隔离）。
+#   3. 持久化目录 `/data` 必须挂载卷：memory_v2.db / accounts.db / kernel.json /
+#      settings.json / users/ / logs/ 均落盘于此。
 #
-# 跑法：
+# 用法：
 #   docker build -t old-acquaintance .
-#   docker run -p 8765:8765 --env-file .env -v wb-data:/data old-acquaintance
-# 首次使用（没有 .env 时）：复制模板 `cp .env.example .env` 再填。
+#   docker run -p 8765:8765 --env-file .env -v wb-data:/data \
+#     -e WB_AUTH_REQUIRED=1 old-acquaintance
 #
-# ⚠ 对外提供服务时必须加 `-e WB_AUTH_REQUIRED=1`，否则"每用户一套数据"的隔离等于开着门。
-# ⚠ 更要紧的是**建号之前**：不设 WB_AUTH_REQUIRED 时，业务接口在"还没有账号"的阶段是敞开的
-#   （实测无身份 GET /api/state 返回 200）——**谁先访问端口，谁就是主人**（`#84`）。
-#   加上 `WB_AUTH_REQUIRED=1` 之后，建号前业务接口也是 401，而 `POST /api/auth/setup`
-#   与匿名 `GET /api/healthz` 仍可用（都实测过，见 `#84`）。本地自用无所谓，一上公网就必须加。
-# ⚠ 多实例前请先确认 README「已知限制」里那两条边界（会话无状态 / SQLite 多读单写）。
-#
-# 已验证（`#87`）：`docker build` 成功（61s / 327MB）；`/app` 里**没有** .db/.json/.env（隐私数据没被烘进去）；
-# 容器跑起来 `healthz ok=true / data_dir=/data / keys_ready=true`，页面与静态资源全部 200。
+# ⚠ 对外提供服务前必须设置 `WB_AUTH_REQUIRED=1`；如需远程访问管理设置接口，请额外配置
+#   `WB_ADMIN_TOKEN` 并通过 `X-Admin-Token` 请求头传递。
+
+# ===== Stage 1: 编译 Plan E 前端（React 19 + Vite + Tailwind v4）=====
+FROM node:22-slim AS frontend-builder
+
+WORKDIR /build
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY frontend ./frontend
+RUN npm run build:frontend
+
+
+# ===== Stage 2: Python 3.13 运行时 + ffmpeg =====
 FROM python:3.13-slim
 
-# 时区很重要：她的"现在几点"、以及「还有几天 / 已经过去几天」的时距计算都依赖本地时间。
+# 时区用于本地对话时间感知与未完话头/记忆时间距计算
 ENV TZ=Asia/Shanghai \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -31,19 +41,33 @@ ENV TZ=Asia/Shanghai \
 
 WORKDIR /app
 
-# 先装依赖再拷代码：改代码时不必重装依赖（利用层缓存）
-COPY requirements.txt .
+# 安装 ffmpeg（短视频抽帧依赖），清理 apt 缓存保持镜像精简
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+# 先装依赖再拷业务代码以充分利用构建缓存
+COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
-COPY openai_hello.py ./
-COPY README.md ./
+COPY web.py README.md ./
+RUN rm -rf ./app/views
+COPY --from=frontend-builder /build/app/views ./app/views
 
-# 数据卷：记忆库、人设、画像、世界书、情绪、日志都落在这里
-RUN mkdir -p /data
+# 创建非 root 运行用户与数据卷目录
+RUN groupadd --system appuser \
+    && useradd --system --gid appuser --home-dir /app --shell /usr/sbin/nologin appuser \
+    && mkdir -p /data \
+    && chown -R appuser:appuser /app /data
+
+USER appuser
+
 VOLUME ["/data"]
 
 EXPOSE 8765
 
-# 用 uvicorn 直接起：跟 CLI 走同一套 Service 层（app.main:app 里的 lifespan 会预热默认用户）
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/healthz', timeout=3)" || exit 1
+
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8765"]

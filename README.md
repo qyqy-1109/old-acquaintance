@@ -1,238 +1,202 @@
-# 旧识（old-acquaintance） · 带记忆治理的本机对话助手
+# 旧识（old-acquaintance） V2
 
-一个跑在本机的陪伴型对话助手。**重点不是聊天界面，而是记忆系统**：跨会话记住发生过的事，把「她是谁 / 你是谁 / 你们共同的世界 / 你们聊过什么」分开存，并且允许旧记录被新事实推翻。
+一个跑在本机的**极简内核 + 按需感官工具**对话助手。不做浮夸的「演人」剧本，专注于干净低噪的上下文、可核验的长期记忆治理、真实可用的多模态感官能力，以及温柔克制的日常陪伴体验。
 
-> 个人项目，单机自用，默认只监听 `127.0.0.1`。代码与评测以「可核验」为先：失败要可见，评测要能复现，不把模型自报的分数当成结论。
-
----
-
-## 它能做什么
-
-- **四层记忆**：原文消息 → 滚动摘要 → 事实短句 + 向量 → 遗忘/作废/推翻；共同经历（`episode`）是独立的共享事件补充，不跟普通事实一起淘汰。
-- **写路径治理**：提炼时区分事实、世界书、状态槽位和约束；相似度去重；冲突时软删旧条目并保留归档；状态变化可触发「旧值作废」。
-- **读路径**：按语义阈值召回长期记忆，叠加世界书、状态槽位、约束、今日/明日约定和最近窗口；过期约定不再冒充待办。
-- **共同世界**：人格模板、世界书、用户画像、关系阶段、生活线、连续性话题分别落盘，互不越权。
-- **人格成长**：演化先攒证据、进候选，够格才转正；删除/改写、一致性冲突和漂移拦截进待确认；每版留成长叙事，「画像与人设」页有成长面板，也可用 `/growth` 查看。
-- **共同经历**：`episode` 独立于事实和世界书，带 `scene` / `significance`；高重要度 top-N 常驻注入，不参与普通淘汰，但有独立容量上限。
-- **多用户**：每个账号一套独立数据目录 `users/<id>/`，令牌鉴权 + LRU 实例缓存。
-- **首次启动**：三步向导（模型 → 账号 → 可选人格卡片）；没有 Key 可进入只读演示。
-- **模型设置**：网页填写地址/Key/模型、测试连接、脱敏显示；真实环境变量注入的 Key 在页面只读。
-- **会话**：新建、切换、改名、删除；切回旧会话会加载历史消息，不重新生成开场白。
-- **消息操作**：编辑、删除单条消息；重新生成最后一条助手回复。
-- **搜索**：跨会话消息、长期记忆和世界书；点消息结果会切到对应会话并高亮具体气泡。
-- **会话标题**：首条用户消息会自动固化为标题；手动改名优先，不会被覆盖。
-- **备份**：画像页“全部数据”导出 ZIP（记忆库、人格、成长层、世界书、画像、关系、生活、情绪、头像、反馈；不含账号和 API Key）。
-- **主动说话**：低频心跳 + 可数闸门（静默时段、每日上限、对话冷却），不会变成推送机器人。
-- **感知**：天气、附近真实地点（高德）、情绪轨迹；未配置密钥时对应能力自动关闭。
-- **可观测**：网页侧栏可查看关系、世界书、状态、时间轴、生活线、画像和记忆体检；`/api/state.layers` 与 `/api/healthz` 提供六层运行状态，日志按 `real/bench/snapshot/test` 分源。
-- **评测**：47 条记忆用例、13 条人格探针、12 组陪伴对照，另有 20 条显式约束、10 条共同经历回归和离线记忆审计，支持重复跑与离线重评。
+> 单机自用优先，本机默认只监听 `127.0.0.1`。前端全量本地编译、零外部 CDN，离线/内网可完整运行；工具与模型失败显式可见，不假装正常掩盖降级。
 
 ---
 
-## 架构
+## 核心特性
 
+### 1. Plan E「晴日青釉 · 杏花暖玉」全新前端
+- **技术栈**：React 19 + Vite 6 + Motion 12 + Tailwind CSS v4（源码位于 `frontend/`，编译产物静态落入 `app/views/`，无外部字体或 CDN 依赖）。
+- **两段式「推窗见光」开屏**：首屏双开宣纸木格窗 3D 推开，渐显晴窗斜阳、双角水彩枝叶与浮尘微光，浮出「旧识」与实时时段轻语后无缝融进主画布；支持轻触/按键秒跳过、顶部灵动岛随时重放，遵循系统 `prefers-reduced-motion`。
+- **灵动交互与免 Key 演示**：顶部暖炭 **Dynamic Island（灵动岛）** 按工具语义实时呼吸变色并可展开快捷操作；左侧悬浮液态玻璃四视图胶囊（对话 / 记忆与话头 / 世界书 / 内核与感官）；支持拖拽与 `Ctrl/Cmd+V` 剪贴板粘贴图片或短视频、`Cmd/Ctrl+K` 全局检索；未填 Key 亦可一键进入**演示模式**体验完整界面。
+
+### 2. 严格六层单向架构（AST 守卫锁死）
+- 后端严格划分为 `config / utils → storage → domain → tools → services → controllers` 六层，由 `tests/test_v2_architecture_and_core.py` 的 AST 守卫强制禁止任何向上或跨层反向导入。
+- **彻底减法**：移除 V1 的主动心跳、人格卡片、生活线、关系阶段剧本与情绪打分，仅保留用户只读可编辑的极简内核 `kernel.json`。
+
+### 3. 7 表极简持久化与一次性无损 V1 迁移
+- SQLite V2 数据库 `memory_v2.db` 仅保留 7 张核心表：`chat_sessions`、`messages`、`summaries`、`memories`（`fact` / `constraint` 向量检索与软删归档）、`world_entries`（按需召回世界书）、`open_loops`（自动 TTL 退租未完话头）、`meta`。
+- 首次启动若检测到旧版 `memory.db` / `world.json` / `personality.json`，自动在单一事务内执行**一次性只读无损迁移**，绝不修改原文件。
+
+### 4. 按需感官工具（Tool Calling）
+平时零 Prompt 存在感，仅在对话确实需要时由模型按需调用，并在灵动岛与气泡底部多色脚标中透明呈现：
+- `recall_memory`：语义向量 + 中文双字切片词法混合检索长期记忆与世界书；
+- `get_location`：优先采用浏览器按需授权的 500m 模糊位置（仅驻留内存），支持城市级脱敏输出与常驻城市兜底；
+- `get_weather` / `search_places`：接入高德 Web 服务（内置 WGS-84 → GCJ-02 离线坐标转换）查询实时天气与附近真实地点；
+- `view_image` / `watch_video`：由独立视觉模型（`WB_VISION_*`）驱动，支持上传图片、上传短视频（`ffmpeg` 抽帧）与公开视频链接解析（无视觉模型或无 `ffmpeg` 时优雅降级并明确告知原因）。
+
+### 5. 四层运行健康度与多用户安全隔离
+- `/api/state` 与 `/api/healthz` 统一汇报 `memory_write`、`summary`、`recall`、`tools` 四层运行状态（`ok` / `empty` / `degraded` / `disabled` / `unknown`）；日志按 `real` / `bench` / `snapshot` / `test` 分源滚动。
+- 独立用户目录 `DATA_DIR/users/<id>/`、PBKDF2-HMAC-SHA256 密码哈希、SHA256 令牌鉴权、按 IP + 用户名双重登录限流、同源 CSRF 校验、流式上传限额（超限 `413`）、原子每日轮数配额与远程管理令牌 `WB_ADMIN_TOKEN`。
+
+---
+
+## 架构分层
+
+```text
+浏览器（Plan E · React 19 + Vite + Motion + Tailwind v4 · SSE）
+        │
+controllers   app/controllers/   HTTP / SSE 路由、公共鉴权/同源/流式上传依赖（deps.py）
+        │
+services      app/services/      ChatService 编排、LLM/视觉客户端、鉴权、原子配额、分片后台队列、媒体暂存
+        │
+tools         app/tools/         按需感官工具（recall_memory / location / weather / places / view_image / watch_video）
+        │
+domain        app/domain/        记忆治理、极简内核、世界书、未完话头、提示词防注入边界与提炼器
+        │
+storage       app/storage/       SQLite V2（BEGIN IMMEDIATE + 嵌套 SAVEPOINT）与一次性只读 V1 迁移
+        │
+config/utils  app/config.py      配置加载与重载钩子；时钟、气泡切分、地理/天气/地点、TTS、原子 JSON 写入
+              app/utils/
 ```
-浏览器（原生 HTML / Tailwind / ES Modules / SSE）
-        │
-FastAPI controllers ── chat / sessions / persona / settings / search / export
-        │
-ChatService ── 记忆读写、生活线、连续性、关系、主动说话
-        │
-SQLite（messages / summaries / memories+vector / slots / events ...）
-+ JSON（personality / world / profile / relationship / life）
-        │
-OpenAI 兼容模型 · embedding · TTS · 高德 · 情绪判定
-```
-
-| 层 | 位置 | 职责 |
-|---|---|---|
-| View | `app/views/` | 登录、聊天、记忆页、生活看板、音频播放 |
-| Controller | `app/controllers/` | HTTP/SSE 进出口、身份校验 |
-| Service | `app/services/` | 一轮对话的编排、主动说话、鉴权、worker、实例注册 |
-| Model | `app/models/` | 记忆、世界书、状态槽位、生活、关系、连续性、人格、画像 |
-| Util | `app/utils/` | LLM JSON、天气、地点、定位、文本相似度、TTS |
-
-更细的设计说明见 [`docs/架构.md`](docs/架构.md)、[`docs/项目总览.md`](docs/项目总览.md) 与 [`docs/DECISIONS.md`](docs/DECISIONS.md)。
 
 ---
 
 ## 快速开始
 
-要求 Python 3.13。
+环境要求：**Python 3.13+**（兼容 3.13 / 3.14）；修改或重新构建前端需要 **Node.js >= 22.6.0**；本地短视频抽帧需要系统已安装 **ffmpeg**（解析公开视频链接还可选装 **yt-dlp**）。
+
+### 1. 启动后端
 
 ```bash
 pip install -r requirements.txt
-
-python web.py             # → http://127.0.0.1:8765
+python web.py                     # 默认监听 http://127.0.0.1:8765
 ```
 
-首次打开会按顺序引导：
+打开 `http://127.0.0.1:8765`：
+- 可直接在首次引导页填写 API Key（保存到本地 `DATA_DIR/settings.json`），也可提前复制 `.env.example` 为 `.env` 配置；
+- 暂未配置 Key 时，可直接点击引导页底部的 **「先看看界面（演示模式）」** 浏览完整 Plan E 界面。
 
-1. 配置模型：填写主对话与 embedding 的 API 地址/Key，可先点“测试连接”。
-2. 创建本机账号（密码至少 8 位）。
-3. 可选：向导第 3 步直接导入人格卡片（也可以跳过，之后在「画像与人设」页导入）。
+### 2. 前端开发与构建
 
-没有 API Key 时，首次页面还提供“先看看界面（演示）”：进入只读预览，能看到对话、世界书、状态、时间轴、生活、关系和人设页；配置模型后即可开始真实对话。
-
-也可以继续用手工 `.env`（模板见 `.env.example`）；**真实环境变量 > `DATA_DIR/settings.json` > `.env`**。从网页保存的配置写在 `DATA_DIR/settings.json`，不会回写 `.env`，也不会被提交到仓库。
-
-命令行版与网页版共用同一套 Service：
+仓库已包含编译好的 `app/views/`，日常启动无需 Node。二次开发 `frontend/` 时：
 
 ```bash
-python openai_hello.py
+npm ci
+npm run dev:frontend              # Vite 热更新开发服（默认 :5173，/api 自动代理到 :8765）
+npm run typecheck:frontend        # TypeScript 静态类型检查
+npm run build:frontend            # 编译静态产物到 app/views/
 ```
-
-### 配置
-
-所有配置都支持环境变量覆盖。优先级：**真实环境变量 > `DATA_DIR/settings.json` > `.env` > 代码默认值**。最少需要：
-
-| 变量 | 用途 |
-|---|---|
-| `WB_API_KEY` / `WB_BASE_URL` | 后台任务（提炼、摘要、画像、开场白）；Key 留空时复用 `WB_CHAT_API_KEY` |
-| `WB_CHAT_API_KEY` / `WB_CHAT_BASE_URL` | 主对话；留空复用 `WB_API_KEY` |
-| `WB_EMBED_API_KEY` / `WB_EMBED_BASE_URL` | embedding；缺了记忆召回会瘫痪 |
-| `WB_MODEL` / `WB_EMBED_MODEL` / `WB_EMBED_DIMENSIONS` | 模型名与向量维度 |
-
-可选能力：`WB_AMAP_KEY`（天气/附近）、`WB_EMOTION_*`（情绪）、`WB_TTS_*`（语音）。
-完整列表见 [`.env.example`](.env.example) 与 [`docs/技术栈.md`](docs/技术栈.md)。
-
-### 日志
-
-日志按来源分目录：`DATA_DIR/logs/<source>/app.log`，`source` 为 `real` / `bench` / `snapshot` / `test`。启动方式会自动识别，也可以用 `WB_LOG_SOURCE` 显式覆盖；多开实例时用 `WB_LOG_INSTANCE` 再分目录。每行都带 `[source/instance]`，不会再让真实运行和 benchmark 混写同一个文件。
-
-### 层状态
-
-`/api/state` 的 `layers` 和 `/api/healthz` 的聚合结果会给出六层状态：`memory_write`、`summary`、`recall`、`continuity`、`growth`、`episode`。状态词固定为 `ok` / `empty` / `degraded` / `disabled` / `unknown`；摘要还没到触发点时显示 `empty (messages 30/32)`，而不是留空白；成长层没有记录是 `empty`，`growth.json` 损坏是 `degraded` 并留档。任何被捕获的层异常都会同时写一条 `events.layer_degraded`，不会只留在日志里。
-
-### 设置与密钥
-
-- 网页「模型与密钥」可以配置主对话、后台任务和 embedding；保存时尝试热重建服务。
-- Key 只以脱敏形式返回（如 `sk-1…cdef`），不会把明文重新显示在页面上。
-- 如果真实环境变量已经提供某个值，该字段在页面只读；页面写入的 `DATA_DIR/settings.json` 不会覆盖它。
-- 有对话或后台记忆正在写入时，保存会提示“重启后完全生效”，不会强行关闭正在使用的实例。
-- 切换 embedding 模型或维度后，旧向量需要重建；不要把它当成无损热切换。
-
-### 人格卡片
-
-在「画像与人设」页可以导入：
-
-- 旧识原生 JSON（`{"current": {...}}` 或扁平人设对象）；
-- SillyTavern / character card v2 JSON（`{"spec": "chara_card_v2", "data": {...}}`）；
-- 带 `chara`/`ccv3` 元数据的 PNG 角色卡。
-
-支持拖拽或文件选择；导入前会展示当前人设、目标人设的完整内容、开场白、行为规则和世界书条目，并可选择是否同时导入世界书。确认后旧人格进入历史，可回滚；角色卡内的头像会保存为当前头像。`mes_example` 和扩展字段不会原样注入。导出支持旧识原生 JSON 和 SillyTavern v2 两种格式。
-
-### Docker
-
-```bash
-docker build -t old-acquaintance .
-docker run -p 8765:8765 --env-file .env -v wb-data:/data \
-  -e WB_AUTH_REQUIRED=1 old-acquaintance
-```
-
-数据卷必须挂出来：记忆库、人设、画像、世界书、设置与日志都在 `/data`。
-如果从**局域网/远程**打开首次设置页，管理接口默认会拒绝；请设置 `WB_ADMIN_TOKEN` 并让浏览器带上管理令牌，或先在服务器本机完成初始化。
 
 ---
 
-## 测试与评测
+## 配置说明
+
+配置优先级：**真实环境变量 > `DATA_DIR/settings.json` > `.env` > 代码默认值**。
+网页设置页仅展示脱敏密钥；由真实环境变量注入的字段在页面只读。
+
+| 变量 | 必填 | 用途 |
+|---|---|---|
+| `WB_API_KEY` / `WB_BASE_URL` | 是 | 后台整理（记忆提炼、话头、长会话摘要）及主对话默认端点 |
+| `WB_CHAT_API_KEY` / `WB_CHAT_BASE_URL` | 否 | 主对话独立端点；留空复用 `WB_API_KEY` / `WB_BASE_URL` |
+| `WB_MODEL` / `WB_EXTRACT_MODEL` | 否 | 主对话模型与后台提炼模型 |
+| `WB_EMBED_API_KEY` / `WB_EMBED_BASE_URL` | 是 | Embedding 向量服务（支撑长期记忆与世界书语义召回） |
+| `WB_VISION_API_KEY` / `WB_VISION_BASE_URL` / `WB_VISION_MODEL` | 否 | 独立视觉模型（驱动 `view_image` 与 `watch_video`） |
+| `WB_AMAP_KEY` / `WB_AMAP_CITY` | 否 | 高德天气与 POI 查询、未授权定位时的常驻城市兜底 |
+| `WB_TTS_ENABLED` / `WB_TTS_API_KEY` | 否 | 流式语音朗读（默认复用 `WB_EMBED_API_KEY`） |
+| `WB_AUTH_REQUIRED` / `WB_ADMIN_TOKEN` | 否 | 多用户强制鉴权（对外部署必设 `1`）与远程管理接口令牌 |
+| `HOST` / `PORT` | 否 | 监听地址与端口（本机默认 `127.0.0.1` / `8765`；Docker 默认 `0.0.0.0`） |
+
+更多可选调优项（`WB_MEDIA_MAX_MB`、`WB_MEDIA_TTL_SEC`、`WB_VIDEO_MAX_DURATION_SEC`、`WB_TOOL_MAX_ROUNDS`、`WB_DAILY_TURNS`、`WB_WORKERS`、`WB_LOG_LEVEL` 等）详见 [`.env.example`](.env.example)。
+
+---
+
+## Docker 部署
+
+[`Dockerfile`](Dockerfile) 采用**两阶段构建**：Stage 1（`node:22-slim`）编译 React + Vite 前端产物，Stage 2（`python:3.13-slim`）安装 `ffmpeg` 与 Python 依赖，以非 root 用户运行并内置 `/api/healthz` 健康检查。
 
 ```bash
-# 纯函数 + 记忆机制 + 写入口径 + 共同经历 + 成长/层状态 + 鉴权 + 主动说话闸门；不联网、不调模型
+docker build -t old-acquaintance .
+docker run -d --name old-acquaintance \
+  -p 8765:8765 \
+  --env-file .env \
+  -v wb-data:/data \
+  -e WB_AUTH_REQUIRED=1 \
+  old-acquaintance
+```
+
+- 必须挂载 `/data` 持久化卷：`memory_v2.db`、`accounts.db`、`kernel.json`、`settings.json` 与 `logs/` 均存于此。
+- 对外暴露端口前务必开启 `WB_AUTH_REQUIRED=1` 并配合 HTTPS 反向代理；如需远程访问设置/用户管理接口，请设置 `WB_ADMIN_TOKEN`。
+
+---
+
+## 测试与质量门禁
+
+所有测试均离线运行，不依赖外部真实 API Key：
+
+```bash
+# Python 语法与 lint
+python -m compileall -q app tests
+ruff check --select E9,F63,F7,F82 app tests scripts
+
+# 后端全量测试（12 个 unittest 套件 + 纯逻辑）
 python tests/test_pure.py
+python -m unittest \
+  tests.test_v2_architecture_and_core \
+  tests.test_v2_chat_service \
+  tests.test_v2_tools_and_security \
+  tests.test_chat_stream \
+  tests.test_password_auth \
+  tests.test_identity_transport \
+  tests.test_identity_boundaries \
+  tests.test_legacy_lifecycle \
+  tests.test_settings_and_persona \
+  tests.test_secret_hygiene \
+  tests.test_memory_accuracy \
+  tests.test_memory_check
 
-# 前端契约与 SSE 解析
-npm ci
-npm run test:frontend
-
-# 其他离线回归
-python -m unittest tests.test_password_auth tests.test_identity_transport
-python -m unittest tests.test_settings_and_persona
+# 前端契约、构建产物守卫（零 CDN / 无旧演人残留）与单测
 python tests/test_frontend_contract.py
-python tests/test_frontend_build.py   # 类名/图标/构建产物漂移守卫
+python tests/test_frontend_build.py
+npm ci
+npm run typecheck:frontend
+npm run build:frontend
+npm run test:frontend
 ```
-
-评测会真实调用模型，需要有效密钥：
-
-```bash
-python benchmark/run_bench.py --fresh --judge       # 47 条记忆用例
-python benchmark/run_bench.py --repeat 8 --ids B11  # 单条重复跑
-python benchmark/run_bench.py --rescore benchmark/results/<report>.json
-python benchmark/run_persona.py                     # 13 条人格探针
-python benchmark/audit_memory.py                    # 写入/摘要/约束口径审计（不调模型）
-python benchmark/run_constraints.py --dry-run       # 20 条显式约束夹具；去掉 --dry-run 才调模型
-python benchmark/run_episode_regression.py --dry-run  # 10 条共同经历回归；去掉 --dry-run 才调模型
-```
-
-评测结果不提交到仓库（`benchmark/results/` 已被忽略）。
-
-近期基线（2026-11-04，Qwen 3.8 Flash）：20/20 显式约束命中，10/10 共同经历期望匹配，0 facts 双写、0 scene 复用；主库审计为 30 条消息、14 条活跃记忆、0 条摘要、30/32 摘要触发线。数字会随真实使用增长，复跑命令以上面为准。
-
-### CI
-
-GitHub Actions 会跑：
-
-- `python -m compileall` 全量语法检查
-- `ruff check --select E9,F63,F7,F82`（未定义名/语法类错误）
-- `tests/test_pure.py` + 密码/身份/设置与人格测试
-- `tests/test_frontend_contract.py` + `tests/test_frontend_build.py`（契约与构建漂移守卫）
-- `node --check` 前端 JS + `npm run test:frontend`
-
-Docker 构建和 Playwright 浏览器回归未接进 CI；浏览器脚本保留在 `tests/*-browser.mjs` 供本地运行。
 
 ---
 
 ## 目录结构
 
-```
+```text
+frontend/           Plan E React 19 + Vite + Motion + Tailwind v4 前端源码
 app/
-  controllers/      chat / auth / settings / persona / sessions / search / export
-  services/         对话编排、鉴权、worker、主动说话、TTS
-  models/           记忆（含会话/消息）、世界书、槽位、生活、关系、连续性、人格、成长、画像
-  utils/            LLM JSON、天气、地点、定位、文本相似度、设置/人格卡片解析
-  views/            原生前端与已编译静态资源
-benchmark/          记忆/人格/陪伴/约束/共同经历评测与离线审计
-tests/              Python + Node 测试
-docs/               架构、技术栈、设计决策与调研
+  config.py         配置加载与重载钩子（Layer 0）
+  controllers/      HTTP / SSE 路由与公共依赖（deps / chat / auth / settings / session / search / export / media）
+  services/         ChatService、LLM/视觉客户端、鉴权、原子配额、分片后台队列、层健康、媒体暂存
+  tools/            按需感官工具（memory / location / weather / places / media）
+  domain/           记忆治理、极简内核、世界书、未完话头、提示词与提炼器
+  storage/          SQLite V2 底座（7 表）与一次性只读 V1 无损迁移
+  utils/            气泡切分、时钟、地理/天气/地点、相似度、TTS、安全 JSON 与配置存储
+  views/            Vite 编译静态产物（零外部 CDN）
+web.py              本机 Web 启动入口
+tests/              Python 与 Node 自动化测试
+docs/               历史架构与设计文档
 ```
-
-数据文件默认在项目根目录；设置 `DATA_DIR` 可整体迁移。多用户数据在 `DATA_DIR/users/<id>/`。
-`DATA_DIR/settings.json` 保存网页写入的模型设置；`avatar.bin` 按用户数据目录保存导入的头像；两者都被 `.gitignore` 排除。
 
 ---
 
 ## 安全与隐私
 
-- `.env`、`DATA_DIR/settings.json`、数据库、日志、用户目录、评测结果都被 `.gitignore` 忽略；**不要把密钥提交到仓库**。
-- 网页设置只在本机/管理员可达；真实环境变量注入的 Key 在页面上只读。
-- 默认只监听 `127.0.0.1`，适合本机使用。
-- **对外提供服务前必须设置 `WB_AUTH_REQUIRED=1`**。默认值 0 是为了本机首次向导、只读演示和 CLI；在还没有账号的阶段，未强制鉴权的业务接口是敞开的。
-- `/api/healthz` 只返回可写/密钥就绪等状态，不返回本机数据目录路径。
-- Docker 默认监听 `0.0.0.0`，只应在受信任的网络中运行，或放在带鉴权的反向代理后。
-- 密码使用随机盐 PBKDF2-HMAC-SHA256（600000 次）；令牌只存 SHA256 摘要。
+- `.env`、`settings.json`、`memory_v2.db*`、`accounts.db*`、`kernel.json*`、`_tmp_media/`、`users/`、`logs/` 均被 `.gitignore` 与 `.dockerignore` 排除，绝不进入仓库或镜像。
+- **SSRF 防护**：`watch_video` 在调用 `yt-dlp` 或网页抓取前，会校验初始 URL（仅允许公网 `http` / `https`，拦截回环、私网、链路本地、CGNAT `100.64.0.0/10`、NAT64 与 IPv4 映射地址），并通过禁止自动跟随的预检请求逐跳校验最多 3 次 HTTP 重定向；`ffmpeg` 启用 `-protocol_whitelist file`。因 `yt-dlp` 等外部 CLI 子进程独立解析 DNS，若部署在不可信多租户环境，建议配合容器/出口防火墙共同加固。
+- **上传与接口防护**：媒体上传经魔数校验与分块流式字节计数（超限立即返回 `413`）；所有写接口启用同源检查；`/api/healthz` 不泄露本地目录或用户 ID。
 
 ---
 
 ## 已知限制
 
-- 这是一个**单机 SQLite** 项目，没有做多进程并发写与水平扩展。
-- 默认测试用假模型验证机制；真实模型下的记忆质量、自然度和 TTS 效果需要用自己的密钥复测。
-- 人格卡片支持 JSON 和 PNG 内嵌元数据；SillyTavern 的 `mes_example` 和扩展字段不会原样注入。
-- 编辑/删除消息只影响会话原文，不会回溯改写已经提炼出的长期记忆；重新生成会重跑最后一轮用户+助手，因此可能再提炼一次记忆（已有去重）。
-- 天气、附近地点、情绪判定依赖第三方服务；未配置时自动关闭，不会编造结果。
-- 语音默认开启并复用 embedding Key 走千问 TTS；如果 embedding 不是千问，请设置 `WB_TTS_ENABLED=0` 或单独配置 `WB_TTS_API_KEY`。
-- episode 的 `scene` / `significance` 来自提炼模型；已有未来计划过滤、facts 双写过滤和 scene 复用纠正，但换模型后仍应跑 `run_episode_regression.py` 复测。
-- 六层状态是进程内的当前值；服务刚重启时先显示 `unknown`，历史执行记录仍看 `events` 表。
-- 摘要层保留为“长会话兜底”，默认首次触发要 32 条消息；当前使用强度下不应期待它经常运行。
-- 评测分数受模型随机性和用例污染影响；判断改动是否退化应看 `--repeat`，不要只看单次。
-- 设计取舍与踩坑记录见 [`docs/DECISIONS.md`](docs/DECISIONS.md)。
+- 单机 SQLite 架构，面向个人或小范围信任场景，不支持多节点并发水平写库。
+- `watch_video` 本地短视频抽帧依赖系统 `ffmpeg`；未安装时仅支持公开链接元数据/封面解析并给出明确降级说明。
+- 四层健康度为进程内实时观测，重启初期显示 `unknown`，待对应层首次运行后更新。
+- 对话质量、工具调用准确度与视觉/语音效果取决于所选模型供应商能力。
 
 ---
 
-## 更新日志
+## 更新日志与许可
 
-见 [CHANGELOG.md](CHANGELOG.md)：按日期整理 P0 可观测性、P1 记忆口径、P2 共同经历，以及此前的首次启动、人格卡片、会话与搜索等变更。
-
-## License
-
-MIT，详见 [LICENSE](LICENSE)。
+- 详细变更见 [CHANGELOG.md](CHANGELOG.md)。
+- 开源许可：MIT，详见 [LICENSE](LICENSE)。

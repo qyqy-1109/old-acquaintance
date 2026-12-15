@@ -1,15 +1,16 @@
-"""Focused regressions for date and profile input accuracy."""
+"""Focused regressions for date accuracy and V2 offline memory audit."""
 
 import datetime as dt
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
 
-from app.models.user import UserProfile
+from app.domain.memory import KIND_CONSTRAINT, MemoryStore
+from app.storage.db import Database
 from app.utils.clock import find_date
 
 
@@ -25,24 +26,19 @@ class MemoryAccuracyTests(unittest.TestCase):
         now = dt.datetime(2026, 9, 23, 20, 0)
         self.assertEqual(find_date("用户1月2日去了医院", now), dt.date(2026, 1, 2))
 
-    def test_profile_analyzes_newest_conversation_within_limit(self):
-        captured = []
-
-        def fake_chat_json(client, model, messages, **kwargs):
-            captured.append(messages[0]["content"])
-            return {"summary": "更新"}, ""
-
-        with tempfile.TemporaryDirectory() as directory:
-            profile = UserProfile(None, path=str(Path(directory) / "profile.json"))
-            turns = [
-                {"role": "user", "content": "旧消息" * 20},
-                {"role": "assistant", "content": "旧回复" * 20},
-                {"role": "user", "content": "最新消息：我搬到成都"},
-            ]
-            with patch("app.models.user.chat_json", side_effect=fake_chat_json):
-                profile.analyze(turns, max_chars=45)
-
-        self.assertIn("最新消息：我搬到成都", captured[0])
+    def test_v2_memory_audit_flags_missing_vectors_and_constraint_overflow(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = Database(os.path.join(d, "memory_v2.db"))
+            try:
+                store = MemoryStore(db, max_constraints=2)
+                store.add_memory("不要推荐花生", kind=KIND_CONSTRAINT, vec=None)
+                store.add_memory("不要发长语音", kind=KIND_CONSTRAINT, vec=[1.0, 0.0])
+                store.add_memory("周三早会不打扰", kind=KIND_CONSTRAINT, vec=[0.0, 1.0])
+                codes = {i["code"] for i in store.audit()}
+                self.assertIn("missing_vectors", codes)
+                self.assertIn("constraints_overflow", codes)
+            finally:
+                db.close()
 
 
 if __name__ == "__main__":

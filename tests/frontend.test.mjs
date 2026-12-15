@@ -1,82 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ApiClient, ApiError } from "../app/views/js/api.js";
-import { readEvents } from "../app/views/js/sse.js";
-import { AudioPlayer } from "../app/views/js/audio.js";
-import { validateCareText } from "../app/views/js/life.js";
-
-async function relationshipModule() {
-  const module = await import("../app/views/js/relationship.js").catch(() => null);
-  assert.ok(module, "relationship board is not implemented");
-  return module;
-}
-
-test("relationship form preserves an explicit local time without guessing one", async () => {
-  const { promisePayload } = await relationshipModule();
-  assert.deepEqual(promisePayload("  给你带点心  ", ""), { text: "给你带点心", due_at: null });
-  const selected = "2026-10-07T20:30";
-  assert.equal(promisePayload("给你带点心", selected).due_at, new Date(selected).getTime() / 1000);
-  assert.throws(() => promisePayload("   ", ""), /写下/);
-  assert.throws(() => promisePayload("给你带点心", "invalid"), /时间/);
-});
-
-test("relationship actions send the stable promise id and keep miss reasons", async () => {
-  const { RelationshipBoard } = await relationshipModule();
-  const requests = [];
-  const client = new ApiClient({ storage: storage(), fetchImpl: async (path, options) => {
-    requests.push({ path, body: JSON.parse(options.body), method: options.method });
-    return Response.json({ promise: { id: "p2", status: "done" } });
-  } });
-  const board = new RelationshipBoard({ client });
-  await board.complete("p2");
-  await board.miss("p9", "  临时有事  ");
-  assert.deepEqual(requests, [
-    { path: "/api/relationship/promises/p2/complete", body: { note: "" }, method: "POST" },
-    { path: "/api/relationship/promises/p9/miss", body: { reason: "临时有事" }, method: "POST" },
-  ]);
-  await assert.rejects(board.miss("p9", "   "), /原因/);
-  assert.equal(requests.length, 2);
-});
-
-test("relationship responses cannot replace a later account or page", async () => {
-  const { RelationshipBoard } = await relationshipModule();
-  const waiting = [];
-  const shown = [];
-  let revision = 1;
-  const client = new ApiClient({ storage: storage(), fetchImpl: () =>
-    new Promise(resolve => waiting.push(resolve)) });
-  client.setIdentity("token", "old-token");
-  const board = new RelationshipBoard({ client, revision: () => revision, render: data => shown.push(data) });
-  const oldAccount = board.load();
-  client.setIdentity("token", "new-token");
-  waiting.shift()(Response.json({ stage: { key: "旧账号" } }));
-  await oldAccount;
-  const oldPage = board.load();
-  revision++;
-  waiting.shift()(Response.json({ stage: { key: "旧页面" } }));
-  await oldPage;
-  assert.deepEqual(shown, []);
-  const fresh = board.load();
-  waiting.shift()(Response.json({ stage: { key: "当前" } }));
-  await fresh;
-  assert.deepEqual(shown, [{ stage: { key: "当前" } }]);
-});
-
-test("a slower relationship refresh cannot replace its newer snapshot", async () => {
-  const { RelationshipBoard } = await relationshipModule();
-  const waiting = [];
-  const shown = [];
-  const client = new ApiClient({ storage: storage(), fetchImpl: () =>
-    new Promise(resolve => waiting.push(resolve)) });
-  const board = new RelationshipBoard({ client, render: data => shown.push(data) });
-  const first = board.load();
-  const second = board.load();
-  waiting[1](Response.json({ promises: [{ id: "p2", status: "done" }] }));
-  await second;
-  waiting[0](Response.json({ promises: [{ id: "p2", status: "open" }] }));
-  await first;
-  assert.deepEqual(shown, [{ promises: [{ id: "p2", status: "done" }] }]);
-});
+import { ApiClient, ApiError } from "../frontend/src/lib/api.ts";
+import { readEvents } from "../frontend/src/lib/sse.ts";
+import { AudioPlayer } from "../frontend/src/lib/audio.ts";
 
 function storage(values = {}) {
   const items = new Map(Object.entries(values));
@@ -86,12 +12,6 @@ function storage(values = {}) {
     removeItem: key => items.delete(key),
   };
 }
-
-test("care text trims and validates before pinning", () => {
-  assert.equal(validateCareText("  理完报销单，记得休息  "), "理完报销单，记得休息");
-  assert.throws(() => validateCareText("   "), /不能为空/);
-  assert.throws(() => validateCareText("字".repeat(61)), /60/);
-});
 
 test("password login receives a token and never persists the password", async () => {
   const saved = storage();
@@ -202,9 +122,9 @@ test("POST JSON and SSE requests use the same encoded identity", async () => {
     return Response.json({ ok: true });
   } });
   client.setIdentity("nickname", "\u5976\u9f99");
-  await client.json("/api/command", { method: "POST", body: { command: "/slots" } });
+  await client.json("/api/command", { method: "POST", body: { command: "/loops" } });
   await client.request("/api/chat/stream", { method: "POST", body: JSON.stringify({ message: "hello" }) });
-  assert.equal(requests[0].body, '{"command":"/slots"}');
+  assert.equal(requests[0].body, '{"command":"/loops"}');
   assert.equal(requests[0].headers.get("Content-Type"), "application/json");
   assert.equal(requests[0].headers.get("X-User-Id"), requests[1].headers.get("X-User-Id"));
 });
@@ -290,10 +210,10 @@ test("an MSE failure retains every audio chunk for the Blob fallback", async () 
     URL.createObjectURL = value => { if (value instanceof Blob) blobs.push(value); return "blob:test"; };
     URL.revokeObjectURL = () => {};
     const player = new AudioPlayer();
-    player.start();
-    player.push("YWJj");
+    player.reset();
+    player.pushBase64("YWJj");
     source.dispatchEvent(new Event("sourceopen"));
-    player.push("ZGVm");
+    player.pushBase64("ZGVm");
     player.end();
     assert.equal(blobs.length, 1);
     assert.equal(await blobs[0].text(), "abcdef");
@@ -304,4 +224,98 @@ test("an MSE failure retains every audio chunk for the Blob fallback", async () 
     URL.createObjectURL = saved.create;
     URL.revokeObjectURL = saved.revoke;
   }
+});
+
+test("SSE parses full V2 stream sequence with tool status, trace, bubble_break, and done timing", async () => {
+  const events = [
+    { type: "meta", recalled: [{ kind: "world", subject: "年糕", text: "橘猫" }] },
+    { type: "delta", text: "我先帮你查一下" },
+    { type: "status", label: "看看天气…" },
+    { type: "tool_trace", items: [{ name: "get_weather", ok: true, elapsed_ms: 42, summary: "晴 24℃" }] },
+    { type: "bubble_break" },
+    { type: "delta", text: "杭州今天晴，24度。" },
+    {
+      type: "done",
+      tools: [{ name: "get_weather", ok: true, elapsed_ms: 42, summary: "晴 24℃" }],
+      timing: { prepare_ms: 15, first_token_ms: 88, stream_ms: 210 },
+    },
+    { type: "audio", wav_b64: "YXVkaW8=" },
+    { type: "audio_end" },
+  ];
+  const bytes = new TextEncoder().encode(events.map(value => `data: ${JSON.stringify(value)}\n\n`).join(""));
+  const body = new ReadableStream({
+    start(controller) {
+      for (let i = 0; i < bytes.length; i += 7) controller.enqueue(bytes.slice(i, i + 7));
+      controller.close();
+    },
+  });
+  const received = [];
+  await readEvents(new Response(body), value => received.push(value));
+  assert.deepEqual(received, events);
+});
+
+test("ApiClient.uploadMedia sends FormData without forcing JSON Content-Type", async () => {
+  const requests = [];
+  const client = new ApiClient({
+    storage: storage(),
+    fetchImpl: async (path, options) => {
+      requests.push({ path, method: options.method, body: options.body, headers: new Headers(options.headers) });
+      return Response.json({
+        item: { id: "img_123", kind: "image", mime: "image/png", filename: "cat.png", size: 12 },
+      });
+    },
+  });
+  client.setIdentity("token", "tok-upload");
+  const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "cat.png", { type: "image/png" });
+  const res = await client.uploadMedia(file);
+
+  assert.equal(res.item.id, "img_123");
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].path, "/api/media/upload");
+  assert.equal(requests[0].method, "POST");
+  assert.ok(requests[0].body instanceof FormData);
+  assert.equal(requests[0].headers.has("Content-Type"), false);
+  assert.equal(requests[0].headers.get("Authorization"), "Bearer tok-upload");
+});
+
+test("ApiClient V2 resource helpers send expected paths, methods, and payloads", async () => {
+  const requests = [];
+  const client = new ApiClient({
+    storage: storage(),
+    fetchImpl: async (path, options) => {
+      requests.push({ path, method: options.method, body: options.body, headers: new Headers(options.headers) });
+      return Response.json({ ok: true });
+    },
+  });
+  client.setIdentity("token", "tok-v2");
+
+  await client.updateKernel({ name: "小满", core: "自然克制", principles: ["不编造"] });
+  await client.createLoop("体检", "周五早上空腹", "2026-05-01");
+  await client.closeLoop(7);
+  await client.worldAdd({ subject: "年糕", aliases: ["橘猫"], content: "年糕是一只橘猫" });
+  await client.worldDelete(3);
+  await client.search("橘猫 体检");
+
+  assert.equal(requests[0].path, "/api/kernel");
+  assert.equal(requests[0].method, "PUT");
+  assert.deepEqual(JSON.parse(requests[0].body), { name: "小满", core: "自然克制", principles: ["不编造"] });
+
+  assert.equal(requests[1].path, "/api/loops");
+  assert.equal(requests[1].method, "POST");
+  assert.deepEqual(JSON.parse(requests[1].body), { topic: "体检", summary: "周五早上空腹", due_date: "2026-05-01" });
+
+  assert.equal(requests[2].path, "/api/loops/7/close");
+  assert.equal(requests[2].method, "POST");
+  assert.deepEqual(JSON.parse(requests[2].body), {});
+
+  assert.equal(requests[3].path, "/api/world");
+  assert.equal(requests[3].method, "POST");
+  assert.deepEqual(JSON.parse(requests[3].body), { subject: "年糕", aliases: ["橘猫"], content: "年糕是一只橘猫" });
+
+  assert.equal(requests[4].path, "/api/world/3");
+  assert.equal(requests[4].method, "DELETE");
+  assert.equal(requests[4].body, undefined);
+
+  assert.equal(requests[5].path, `/api/search?q=${encodeURIComponent("橘猫 体检")}`);
+  assert.equal(requests[5].method, "GET");
 });

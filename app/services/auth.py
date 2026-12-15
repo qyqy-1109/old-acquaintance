@@ -26,6 +26,7 @@ import re
 import secrets
 import sqlite3
 import sys
+import threading
 import time
 import unicodedata
 from collections.abc import Mapping
@@ -100,25 +101,83 @@ def nickname_uid(headers: Mapping[str, str]) -> str:
     return _username(uid)
 
 
+_init_lock = threading.Lock()
+_initialized_dbs: set[tuple[str, int, int]] = set()
+_required_lock = threading.Lock()
+_required_cache: dict[str, tuple[tuple[str, bool, int, int, bool, int, int], bool]] = {}
+
+
+def _file_sig(path: str) -> tuple[bool, int, int]:
+    try:
+        st = os.stat(path)
+        return (True, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (False, 0, 0)
+
+
+def _required_cache_key(abs_path: str) -> tuple[str, bool, int, int, bool, int, int]:
+    db_exists, db_mtime, db_size = _file_sig(abs_path)
+    wal_exists, wal_mtime, wal_size = _file_sig(abs_path + "-wal")
+    return (abs_path, db_exists, db_mtime, db_size, wal_exists, wal_mtime, wal_size)
+
+
+def _invalidate_required_cache(abs_path: str | None = None) -> None:
+    with _required_lock:
+        if abs_path is None:
+            _required_cache.clear()
+        else:
+            _required_cache.pop(abs_path, None)
+
+
+def _db_identity(abs_path: str) -> tuple[str, int, int] | None:
+    try:
+        st = os.stat(abs_path)
+    except OSError:
+        return None
+    if st.st_size == 0:
+        return None
+    return (abs_path, st.st_dev, st.st_ino)
+
+
 def db_path() -> str:
     """账号库路径。**每次现算**：这样测试能临时改 DATA_DIR（与 ChatService 一致）。"""
     return os.path.join(config.DATA_DIR, "accounts.db")
 
 
 def _connect() -> sqlite3.Connection:
-    path = db_path()
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    path = os.path.abspath(db_path())
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    ident = _db_identity(path)
+    need_init = True
+    if ident is not None:
+        with _init_lock:
+            need_init = ident not in _initialized_dbs
+
     con = sqlite3.connect(path, timeout=10.0)
-    con.executescript(SCHEMA)
-    if "expires_at" not in {row[1] for row in con.execute("PRAGMA table_info(tokens)")}:
-        try:
-            con.execute("ALTER TABLE tokens ADD COLUMN expires_at REAL")
-            con.commit()
-        except sqlite3.OperationalError:
-            # Another process may have completed the same additive migration.
-            if "expires_at" not in {row[1] for row in con.execute("PRAGMA table_info(tokens)")}:
-                con.close()
-                raise
+    try:
+        if need_init:
+            with _init_lock:
+                ident = _db_identity(path)
+                if ident is None or ident not in _initialized_dbs:
+                    con.execute("PRAGMA journal_mode=WAL")
+                    con.executescript(SCHEMA)
+                    if "expires_at" not in {row[1] for row in con.execute("PRAGMA table_info(tokens)")}:
+                        try:
+                            con.execute("ALTER TABLE tokens ADD COLUMN expires_at REAL")
+                            con.commit()
+                        except sqlite3.OperationalError:
+                            # Another process may have completed the same additive migration.
+                            if "expires_at" not in {row[1] for row in con.execute("PRAGMA table_info(tokens)")}:
+                                raise
+                    _initialized_dbs.difference_update(
+                        {entry for entry in _initialized_dbs if entry[0] == path}
+                    )
+                    new_ident = _db_identity(path)
+                    if new_ident is not None:
+                        _initialized_dbs.add(new_ident)
+    except Exception:
+        con.close()
+        raise
     return con
 
 
@@ -135,10 +194,31 @@ def issue(uid: str, *, note: str = "", ttl_seconds: int | None = None) -> str:
     con = _connect()
     try:
         with con:
-            con.execute("INSERT INTO tokens(token_hash,uid,created_at,expires_at) VALUES(?,?,?,?)",
-                        (_hash(token), uid, now, expires_at))
+            con.execute("BEGIN IMMEDIATE")
+            conflict_row = (
+                con.execute(
+                    "SELECT uid FROM accounts WHERE LOWER(uid)=LOWER(?) AND uid!=? LIMIT 1",
+                    (uid, uid),
+                ).fetchone()
+                or con.execute(
+                    "SELECT uid FROM tokens WHERE LOWER(uid)=LOWER(?) AND uid!=? LIMIT 1",
+                    (uid, uid),
+                ).fetchone()
+            )
+            if conflict_row is not None:
+                raise ValueError(f"用户名与已有账号大小写冲突：{conflict_row[0]}")
+            key = unicodedata.normalize("NFC", uid).casefold()
+            known = con.execute("SELECT uid FROM accounts UNION SELECT uid FROM tokens").fetchall()
+            for (other,) in known:
+                if other != uid and unicodedata.normalize("NFC", other).casefold() == key:
+                    raise ValueError(f"用户名与已有账号大小写冲突：{other}")
+            con.execute(
+                "INSERT INTO tokens(token_hash,uid,created_at,expires_at) VALUES(?,?,?,?)",
+                (_hash(token), uid, now, expires_at),
+            )
     finally:
         con.close()
+    _invalidate_required_cache(os.path.abspath(db_path()))
     log.info("已为用户 %s 签发 token%s", uid, f"（{note}）" if note else "")
     return token
 
@@ -164,9 +244,12 @@ def revoke(token: str) -> bool:
     try:
         with con:
             cur = con.execute("DELETE FROM tokens WHERE token_hash=?", (_hash(token),))
-        return cur.rowcount > 0
+        removed = cur.rowcount > 0
     finally:
         con.close()
+    if removed:
+        _invalidate_required_cache(os.path.abspath(db_path()))
+    return removed
 
 
 def revoke_all(uid: str) -> int:
@@ -182,11 +265,13 @@ def revoke_all(uid: str) -> int:
     try:
         with con:
             cur = con.execute("DELETE FROM tokens WHERE uid=?", (uid,))
-        if cur.rowcount:
-            log.info("已为 %s 吊销 %d 个令牌", uid, cur.rowcount)
-        return cur.rowcount
+        count = cur.rowcount
     finally:
         con.close()
+    if count:
+        _invalidate_required_cache(os.path.abspath(db_path()))
+        log.info("已为 %s 吊销 %d 个令牌", uid, count)
+    return count
 
 
 def list_uids() -> list[str]:
@@ -203,7 +288,28 @@ def has_accounts() -> bool:
 
 
 def required() -> bool:
-    return config.AUTH_REQUIRED or has_accounts() or has_tokens()
+    if config.AUTH_REQUIRED:
+        return True
+    path = os.path.abspath(db_path())
+    key = _required_cache_key(path)
+    with _required_lock:
+        cached = _required_cache.get(path)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+    if not key[1]:
+        result = False
+    else:
+        with closing(_connect()) as con:
+            result = (
+                con.execute("SELECT 1 FROM accounts LIMIT 1").fetchone() is not None
+                or con.execute("SELECT 1 FROM tokens LIMIT 1").fetchone() is not None
+            )
+    if _required_cache_key(path) == key:
+        with _required_lock:
+            _required_cache[path] = (key, result)
+            if len(_required_cache) > 64:
+                _required_cache.pop(next(iter(_required_cache)))
+    return result
 
 
 def has_tokens() -> bool:
@@ -221,57 +327,26 @@ def storage_uid(uid: str) -> str:
 
 
 def data_available(directory: str | Path) -> bool:
-    """Check real records, ignoring automatically generated empty templates.
-
-    An assistant greeting is bootstrap UI state, not evidence that an account has
-    usable history. Other local records are conservative: once a user has written
-    or accepted state, claiming a different data set must stop rather than hide it.
-    """
+    """Check real records (V2 or legacy V1), ignoring empty templates."""
     directory = Path(directory)
-    if any(directory.glob("personality.json.corrupt*")) or any(directory.glob("soul.json.corrupt*")):
+    if any(directory.glob("kernel.json.corrupt*")) or any(directory.glob("personality.json.corrupt*")):
         return True
-    for filename, keys in (("world.json", ("entries",)),
-                           ("user_profile.json", ("summary", "facts", "preferences", "topics",
-                                                  "expertise", "communication"))):
+    for filename, keys in (
+        ("world.json", ("entries",)),
+        ("kernel.json", ("name", "core", "principles")),
+    ):
         path = directory / filename
         if path.exists():
             try:
                 data = json.loads(path.read_text(encoding="utf8"))
             except (OSError, ValueError):
                 return True
-            if not isinstance(data, dict) or any(data.get(key) for key in keys):
+            if not isinstance(data, dict):
                 return True
-    from app.models.life import DEFAULT_LIFE
-    from app.models.personality import DEFAULT_PERSONALITY
-    from app.models.relationship import DEFAULT_RELATIONSHIP
-
-    defaults = {"life.json": DEFAULT_LIFE,
-                "personality.json": {"current": DEFAULT_PERSONALITY, "history": []},
-                "relationship.json": {**DEFAULT_RELATIONSHIP, "events": [], "history": []}}
-    for filename, default in defaults.items():
-        path = directory / filename
-        if not path.exists():
-            continue
-        try:
-            data = json.loads(path.read_text(encoding="utf8"))
-        except (OSError, ValueError):
-            return True
-        if not isinstance(data, dict):
-            return True
-        if filename == "relationship.json":
-            data = {**default, **data}
-            data.pop("since", None)
-            data.pop("hint", None)
-            default = {key: value for key, value in default.items() if key not in ("since", "hint")}
-        if data != default:
-            return True
-    for filename in ("soul.json", "emotion.json", "personality.json.pending.json"):
-        path = directory / filename
-        if path.exists():
-            try:
-                if json.loads(path.read_text(encoding="utf8")):
+            if filename == "kernel.json":
+                if data.get("custom") or data.get("migrated_from_v1"):
                     return True
-            except (OSError, ValueError):
+            elif any(data.get(key) for key in keys):
                 return True
     feedback = directory / "feedback.jsonl"
     if feedback.exists():
@@ -280,27 +355,29 @@ def data_available(directory: str | Path) -> bool:
                 return True
         except (OSError, ValueError):
             return True
-    path = directory / "memory.db"
-    if path.exists():
+    for db_name in ("memory_v2.db", "memory.db"):
+        path = directory / db_name
+        if not path.exists():
+            continue
         try:
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as con:
                 tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if "memories" in tables and con.execute("SELECT 1 FROM memories LIMIT 1").fetchone():
                     return True
-                if "messages" in tables and con.execute(
-                        "SELECT 1 FROM messages WHERE COALESCE(content, '') <> '' "
-                        "AND COALESCE(greeting, 0)=0 LIMIT 1").fetchone():
+                if "world_entries" in tables and con.execute("SELECT 1 FROM world_entries LIMIT 1").fetchone():
                     return True
-                for table in ("slots", "life_events", "pending_say", "feedback_corrections", "opinions", "events"):
-                    if table in tables and con.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                if "open_loops" in tables and con.execute("SELECT 1 FROM open_loops LIMIT 1").fetchone():
+                    return True
+                if "messages" in tables:
+                    cols = {r[1] for r in con.execute("PRAGMA table_info(messages)")}
+                    where = "COALESCE(content, '') <> ''"
+                    if "greeting" in cols:
+                        where += " AND COALESCE(greeting, 0)=0"
+                    if con.execute(f"SELECT 1 FROM messages WHERE {where} LIMIT 1").fetchone():
                         return True
-                for table in ("summaries", "pending"):
-                    if table in tables and con.execute(
-                            f"SELECT 1 FROM {table} WHERE COALESCE(text, '') <> '' LIMIT 1").fetchone():
-                        return True
-                if "life_state" in tables and con.execute(
-                        "SELECT 1 FROM life_state WHERE COALESCE(activity, '') <> '' "
-                        "OR COALESCE(on_mind, '') <> '' LIMIT 1").fetchone():
+                if "summaries" in tables and con.execute(
+                    "SELECT 1 FROM summaries WHERE COALESCE(text, '') <> '' LIMIT 1"
+                ).fetchone():
                     return True
         except (OSError, sqlite3.DatabaseError):
             return True
@@ -388,6 +465,7 @@ def create_account(uid: str, password: str, *, inherit_default: bool = False,
                         (uid, encoded, "" if inherit_default else uid, time.time()))
         except sqlite3.IntegrityError as exc:
             raise AccountConflict("账号已存在或原有记忆已关联到其他账号。") from exc
+    _invalidate_required_cache(os.path.abspath(db_path()))
     return uid
 
 
@@ -407,6 +485,7 @@ def authenticate(uid: str, password: str) -> tuple[str, str] | None:
                              (_hash(token), now, now + SESSION_SECONDS, row[0], row[1]))
         if not result.rowcount:
             return None
+    _invalidate_required_cache(os.path.abspath(db_path()))
     log.info("已为用户 %s 签发登录会话", row[0])
     return row[0], token
 
@@ -418,11 +497,13 @@ def set_password(uid: str, password: str) -> None:
         if not result.rowcount:
             raise ValueError("账号不存在。")
         con.execute("DELETE FROM tokens WHERE uid=?", (uid.strip(),))
+    _invalidate_required_cache(os.path.abspath(db_path()))
 
 
 def delete_account(uid: str) -> None:
     with closing(_connect()) as con, con:
         con.execute("DELETE FROM accounts WHERE uid=?", (uid,))
+    _invalidate_required_cache(os.path.abspath(db_path()))
 
 
 def _main(argv: list[str]) -> int:

@@ -19,23 +19,39 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 
 
-def write_json_atomic(path: str, data, *, indent: int = 2) -> None:
+def write_json_atomic(path: str, data, mode: int | None = None, *, indent: int = 2) -> None:
     """把 data 原子地写成 JSON。
 
+    使用同目录唯一临时文件（POSIX 下 mkstemp 以 0o600 创建并按需 fchmod），
+    flush + fsync 后再 os.replace，彻底消除 .tmp 并发冲突与权限 TOCTOU 窗口。
     失败会**抛出**（调用方自己决定记日志还是向上报）——不静默吞掉：
     目标文件此刻仍是完好的旧内容，所以这一次写入丢了，但**数据没丢**。
     """
-    tmp = f"{path}.tmp"
+    abs_path = os.path.abspath(path)
+    parent = os.path.dirname(abs_path) or "."
+    base = os.path.basename(abs_path)
+    os.makedirs(parent, exist_ok=True)
+
+    fd, tmp = tempfile.mkstemp(prefix=f".{base}.", suffix=".tmp", dir=parent)
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
+        if mode is not None and os.name == "posix":
+            os.fchmod(fd, mode)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            fd = -1
             json.dump(data, f, ensure_ascii=False, indent=indent)
             f.flush()
             # 先真正落到盘上再替换；少了 fsync，断电时可能换来一个"空的新文件"。
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        os.replace(tmp, abs_path)
     except Exception:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         # 清掉半截临时文件，然后**如实抛出**。目标文件全程没被碰过。
         try:
             os.remove(tmp)

@@ -25,13 +25,14 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 
 from app.log import get
 
 log = get("geo")
 
 _SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "geo_probe.ps1")
+_UNSET = object()
+_POWERSHELL_CACHE: str | None | object = _UNSET
 
 
 def _script_path() -> str:
@@ -40,12 +41,16 @@ def _script_path() -> str:
 
 
 def _find_powershell() -> str | None:
-    """找 Windows PowerShell（`powershell.exe`，不是 pwsh）。
+    """找 Windows PowerShell（`powershell.exe`，不是 pwsh），结果进程内只探测一次。
 
     **不能用 PowerShell 7**：`System.Device.Location` 是 .NET Framework 才有的
     WPF/WinForms 组件，pwsh（.NET 8）里 `Add-Type -AssemblyName System.Device` 会失败。
     """
+    global _POWERSHELL_CACHE
+    if _POWERSHELL_CACHE is not _UNSET:
+        return _POWERSHELL_CACHE  # type: ignore[return-value]
     if os.name != "nt":
+        _POWERSHELL_CACHE = None
         return None
     for cand in ("powershell.exe",
                  os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
@@ -53,9 +58,11 @@ def _find_powershell() -> str | None:
         try:
             subprocess.run([cand, "-NoProfile", "-Command", "exit 0"],
                            capture_output=True, timeout=15)
+            _POWERSHELL_CACHE = cand
             return cand
         except Exception:
             continue
+    _POWERSHELL_CACHE = None
     return None
 
 

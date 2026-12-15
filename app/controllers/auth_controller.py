@@ -8,12 +8,23 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, SecretStr
 
 from app import config
-from app.controllers.chat_controller import _admin_ok
+from app.controllers.deps import admin_ok, same_origin
 from app.services import auth
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+_LOGIN_WINDOW_SEC = 60
+_LOGIN_LIMIT = 5
+_ACCOUNT_LOGIN_LIMIT = 2 * _LOGIN_LIMIT
+_MAX_BUCKETS = 512
 _attempts = OrderedDict()
+_account_attempts = OrderedDict()
 _attempt_lock = Lock()
+
+
+def _reset_rate_limit() -> None:
+    with _attempt_lock:
+        _attempts.clear()
+        _account_attempts.clear()
 
 
 class LoginIn(BaseModel):
@@ -26,9 +37,7 @@ class SetupIn(LoginIn):
 
 
 def _same_origin(request: Request) -> None:
-    origin = request.headers.get("Origin")
-    if origin and origin.rstrip("/").lower() != str(request.base_url).rstrip("/").lower():
-        raise HTTPException(status_code=403, detail="请从本服务的登录页面提交。")
+    same_origin(request, "请从本服务的登录页面提交。")
 
 
 def _session(session: tuple[str, str], response: Response) -> dict:
@@ -48,7 +57,7 @@ def _identity(request: Request) -> str:
 @router.post("/setup", status_code=201)
 def setup(body: SetupIn, request: Request, response: Response) -> dict:
     _same_origin(request)
-    _admin_ok(request)
+    admin_ok(request)
     try:
         username = auth.create_account(body.username, body.password.get_secret_value(),
                                        inherit_default=body.inherit_default, first_only=True)
@@ -68,24 +77,42 @@ def login(body: LoginIn, request: Request, response: Response) -> dict:
     password = body.password.get_secret_value()
     if len(password) > 128:
         raise HTTPException(status_code=401, detail="账号或密码不正确。")
-    key = (config.DATA_DIR, request.client.host if request.client else "", body.username.strip())
+    host = request.client.host if request.client else ""
+    username_lower = body.username.strip().lower()
+    key = (config.DATA_DIR, host, username_lower)
+    account_key = (config.DATA_DIR, username_lower)
     now = time.monotonic()
     with _attempt_lock:
-        count, until = _attempts.get(key, (0, now + 60))
+        count, until = _attempts.get(key, (0, now + _LOGIN_WINDOW_SEC))
         if until <= now:
-            count, until = 0, now + 60
-        if count >= 5:
-            raise HTTPException(status_code=429, detail="尝试次数过多，请稍后重试。",
-                                headers={"Retry-After": str(max(1, int(until - now)))})
+            count, until = 0, now + _LOGIN_WINDOW_SEC
+        acct_count, acct_until = _account_attempts.get(account_key, (0, now + _LOGIN_WINDOW_SEC))
+        if acct_until <= now:
+            acct_count, acct_until = 0, now + _LOGIN_WINDOW_SEC
+        if count >= _LOGIN_LIMIT or acct_count >= _ACCOUNT_LOGIN_LIMIT:
+            retry_until = max(
+                until if count >= _LOGIN_LIMIT else now,
+                acct_until if acct_count >= _ACCOUNT_LOGIN_LIMIT else now,
+            )
+            raise HTTPException(
+                status_code=429,
+                detail="尝试次数过多，请稍后重试。",
+                headers={"Retry-After": str(max(1, int(retry_until - now)))},
+            )
         _attempts[key] = (count + 1, until)
         _attempts.move_to_end(key)
-        while len(_attempts) > 512:
+        while len(_attempts) > _MAX_BUCKETS:
             _attempts.popitem(last=False)
+        _account_attempts[account_key] = (acct_count + 1, acct_until)
+        _account_attempts.move_to_end(account_key)
+        while len(_account_attempts) > _MAX_BUCKETS:
+            _account_attempts.popitem(last=False)
     session = auth.authenticate(body.username, password)
     if not session:
         raise HTTPException(status_code=401, detail="账号或密码不正确。")
     with _attempt_lock:
         _attempts.pop(key, None)
+        _account_attempts.pop(account_key, None)
     return _session(session, response)
 
 

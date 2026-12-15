@@ -110,9 +110,9 @@ class TestIdentityTransport(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is needed to run browser helpers")
     def test_real_browser_helpers_send_nicknames_that_round_trip(self):
-        api_module = Path(__file__).parents[1] / "app/views/js/api.js"
+        api_module = Path(__file__).parents[1] / "frontend/src/lib/api.ts"
         result = subprocess.run(
-            [shutil.which("node"), "-e", r'''
+            [shutil.which("node"), "--experimental-strip-types", "-e", r'''
 (async () => {
   const {ApiClient} = await import(require("node:url").pathToFileURL(process.argv[1]).href);
   const context = new ApiClient({storage: {getItem: () => null},

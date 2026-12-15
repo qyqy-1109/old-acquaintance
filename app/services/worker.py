@@ -117,7 +117,9 @@ def pending(user_id: str = "") -> int:
     if WORKERS <= 0 or not _started:
         return 0
     if user_id:
-        return _queues[_shard(user_id)].unfinished_tasks
+        from app.services import auth
+        shard_uid = auth.storage_uid(user_id.strip())
+        return _queues[_shard(shard_uid)].unfinished_tasks
     return sum(q.unfinished_tasks for q in _queues)
 
 

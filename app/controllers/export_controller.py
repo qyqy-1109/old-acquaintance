@@ -1,11 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Download a consistent backup of the current user's data."""
+"""Download a consistent V2 backup of the current user's data."""
 
 from __future__ import annotations
 
 import io
 import os
-import sqlite3
 import tempfile
 import time
 import zipfile
@@ -13,19 +12,13 @@ import zipfile
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 
-from app.controllers.chat_controller import svc
+from app import config
+from app.controllers.deps import svc
 
 router = APIRouter(prefix="/api/export", tags=["export"])
 
 _FILES = (
-    "personality.json",
-    "personality.json.pending.json",
-    "growth.json",
-    "world.json",
-    "user_profile.json",
-    "relationship.json",
-    "life.json",
-    "emotion.json",
+    "kernel.json",
     "avatar.bin",
     "feedback.jsonl",
 )
@@ -39,13 +32,8 @@ def export_all(request: Request) -> Response:
         tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".db")
         tmp.close()
         try:
-            with service.store._lock:
-                dest = sqlite3.connect(tmp.name)
-                try:
-                    service.store.db.backup(dest)
-                finally:
-                    dest.close()
-            archive.write(tmp.name, "memory.db")
+            service.db.backup_to(tmp.name)
+            archive.write(tmp.name, config.MEMORY_DB_NAME)
         finally:
             try:
                 os.unlink(tmp.name)
@@ -57,16 +45,20 @@ def export_all(request: Request) -> Response:
             if os.path.isfile(path):
                 archive.write(path, name)
 
-        archive.writestr("README.txt",
-                         "旧识用户数据导出\n"
-                         f"用户：{service.user_id or '(默认用户)'}\n"
-                         f"导出时间：{time.strftime('%Y-%m-%d %H:%M:%S')}\n"
-                         "包含：memory.db、人格、世界书、画像、关系、生活、情绪、头像、反馈。\n"
-                         "不包含：账号密码库、API Key 设置。\n")
+        archive.writestr(
+            "README.txt",
+            "旧识 V2 用户数据导出\n"
+            f"用户：{service.user_id or '(默认用户)'}\n"
+            f"导出时间：{time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+            f"包含：{config.MEMORY_DB_NAME}（会话/记忆/世界书/未完话头）、kernel.json、头像、反馈留证。\n"
+            "不包含：账号密码库、API Key 设置、临时上传媒体。\n",
+        )
 
-    data = buffer.getvalue()
     return Response(
-        data, media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="old-acquaintance-export.zip"',
-                 "Cache-Control": "no-store"},
+        buffer.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": 'attachment; filename="old-acquaintance-export.zip"',
+            "Cache-Control": "no-store",
+        },
     )

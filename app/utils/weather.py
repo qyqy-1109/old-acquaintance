@@ -1,34 +1,72 @@
 # -*- coding: utf-8 -*-
-"""高德天气：一小时缓存 + last-known-good，任何失败都静默。
+"""高德天气与地理编码纯工具：按需调用 + 城市级缓存 + 动态 adcode 解析。
 
-设计原则：天气是「环境常量」，跟【当前时间】同等待遇——注入一行事实，
-话术交给人格模板（工具给事实，人格给话术；不写「下雨就说带伞」的 if-then）。
-所以这个模块的铁律是：**任何失败都不能挂对话**。高德挂了就退回上一次的
-好数据，连上一次都没有就不注入，仅此而已。
+不主动轮询、不往 prompt 硬塞任何内容；只提供事实数据。
 """
 
 from __future__ import annotations
 
 import json
+import math
+import re
+import threading
 import time
 import urllib.parse
 import urllib.request
+from collections import OrderedDict
+
 from app.log import get
 
 log = get("weather")
 
-_URL = "https://restapi.amap.com/v3/weather/weatherInfo"
-# 刷新失败后多久重试。老代码无论成败都把时间戳推到现在，于是**一次网络抖动
-# 会让天气冻结整整一个 TTL**（默认一小时）——2026-09-29 用户反馈里的
-# "28 号的天气还挂着"就是这条叠着实况为空那个 bug 一起造成的。
-FAIL_RETRY = 120
+_WEATHER_URL = "https://restapi.amap.com/v3/weather/weatherInfo"
+_DISTRICT_URL = "https://restapi.amap.com/v3/config/district"
+_REGEO_URL = "https://restapi.amap.com/v3/geocode/regeo"
+_SECRET_KEY_RE = re.compile(r"(key=)[^&\s]+", re.I)
+
+_GCJ_A = 6378245.0
+_GCJ_EE = 0.00669342162296594323
 
 
-# ===== 城市 → adcode（高德天气接口要 adcode，不是城市名）=====
-# 为什么要有这张表：用户 2026-09-28 的反馈直接问的是「能不能加个检测用户位置的功能」。
-# 但**不做定位猜测**——猜错城市会让【天气】变成假信息，而天气是每轮都注入的事实。
-# 这一版是"问一句就记住"：`/city 上海` 即可，世界书里也写一条（重启不丢）。
-# 表只覆盖常用城市；不在表里就让人直接给 adcode（高德文档可查），不许瞎猜。
+def _scrub_secret(text: object) -> str:
+    return _SECRET_KEY_RE.sub(r"\1***", str(text or ""))
+
+
+def _out_of_china(lat: float, lon: float) -> bool:
+    return not (0.8293 <= lat <= 55.8271 and 72.004 <= lon <= 137.8347)
+
+
+def _transform_lat(x: float, y: float) -> float:
+    ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * math.sqrt(abs(x))
+    ret += (20.0 * math.sin(6.0 * x * math.pi) + 20.0 * math.sin(2.0 * x * math.pi)) * 2.0 / 3.0
+    ret += (20.0 * math.sin(y * math.pi) + 40.0 * math.sin(y / 3.0 * math.pi)) * 2.0 / 3.0
+    ret += (160.0 * math.sin(y / 12.0 * math.pi) + 320.0 * math.sin(y * math.pi / 30.0)) * 2.0 / 3.0
+    return ret
+
+
+def _transform_lon(x: float, y: float) -> float:
+    ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * math.sqrt(abs(x))
+    ret += (20.0 * math.sin(6.0 * x * math.pi) + 20.0 * math.sin(2.0 * x * math.pi)) * 2.0 / 3.0
+    ret += (20.0 * math.sin(x * math.pi) + 40.0 * math.sin(x / 3.0 * math.pi)) * 2.0 / 3.0
+    ret += (150.0 * math.sin(x / 12.0 * math.pi) + 300.0 * math.sin(x / 30.0 * math.pi)) * 2.0 / 3.0
+    return ret
+
+
+def wgs84_to_gcj02(lat: float, lon: float) -> tuple[float, float]:
+    """离线 WGS-84 → GCJ-02（火星坐标）转换，供高德逆地理与周边搜索使用。"""
+    f_lat, f_lon = float(lat), float(lon)
+    if _out_of_china(f_lat, f_lon):
+        return f_lat, f_lon
+    dlat = _transform_lat(f_lon - 105.0, f_lat - 35.0)
+    dlon = _transform_lon(f_lon - 105.0, f_lat - 35.0)
+    radlat = f_lat / 180.0 * math.pi
+    magic = math.sin(radlat)
+    magic = 1.0 - _GCJ_EE * magic * magic
+    sqrtmagic = math.sqrt(magic)
+    dlat = (dlat * 180.0) / ((_GCJ_A * (1.0 - _GCJ_EE)) / (magic * sqrtmagic) * math.pi)
+    dlon = (dlon * 180.0) / (_GCJ_A / sqrtmagic * math.cos(radlat) * math.pi)
+    return f_lat + dlat, f_lon + dlon
+
 CITY_ADCODE = {
     "北京": "110000", "上海": "310000", "天津": "120000", "重庆": "500000",
     "杭州": "330100", "宁波": "330200", "温州": "330300", "嘉兴": "330400",
@@ -48,7 +86,6 @@ CITY_ADCODE = {
     "香港": "810000", "澳门": "820000", "台北": "710000",
 }
 
-# 用户可能只说省份，按省会处理（天气只需要一个城市）
 PROVINCE_TO_CITY = {
     "浙江": "杭州", "江苏": "南京", "广东": "广州", "四川": "成都", "湖北": "武汉",
     "湖南": "长沙", "陕西": "西安", "河南": "郑州", "山东": "济南", "安徽": "合肥",
@@ -58,37 +95,6 @@ PROVINCE_TO_CITY = {
     "广西": "南宁", "海南": "海口",
 }
 
-_CITY_SUFFIX = ("特别行政区", "自治区", "自治州", "地区", "城市", "市", "省", "县")
-
-
-def adcode_for(name: str) -> str | None:
-    """城市名 / 省份名 / adcode → adcode；认不出返回 None（**不猜**）。"""
-    s = (name or "").strip()
-    if not s:
-        return None
-    if s.isdigit() and len(s) >= 6:
-        return s                              # 直接给 adcode（高德文档可查）
-    for suffix in _CITY_SUFFIX:
-        if s.endswith(suffix) and len(s) > len(suffix):
-            s = s[: -len(suffix)]
-            break
-    if s in CITY_ADCODE:
-        return CITY_ADCODE[s]
-    if s in PROVINCE_TO_CITY:
-        return CITY_ADCODE[PROVINCE_TO_CITY[s]]
-    return None
-
-
-def city_name_for(adcode: str) -> str:
-    """adcode → 城市名（用于给用户看与写世界书）。查不到就原样返回 adcode。"""
-    for city, code in CITY_ADCODE.items():
-        if code == str(adcode or "").strip():
-            return city
-    return str(adcode or "").strip()
-
-
-# 英文城市名 → 表里的键。公网 IP 反查（ip-api）返回的是英文名，必须能对上，
-# 对不上就宁可不用它——**不许拿一个"最像的"顶上**（猜错城市会让每轮注入的天气变成假信息）。
 CITY_EN = {
     "beijing": "北京", "shanghai": "上海", "tianjin": "天津", "chongqing": "重庆",
     "hangzhou": "杭州", "ningbo": "宁波", "wenzhou": "温州", "jiaxing": "嘉兴",
@@ -108,15 +114,105 @@ CITY_EN = {
     "hong kong": "香港", "macau": "澳门", "taipei": "台北",
 }
 
+_CITY_SUFFIX = ("特别行政区", "自治区", "自治州", "地区", "城市", "市", "省", "县", "区")
+
+# 内存缓存：adcode 7 天，天气默认 30 分钟；线程安全 + 有界 LRU
+_CACHE_MAX = 256
+_CACHE_LOCK = threading.Lock()
+_ADCODE_CACHE: OrderedDict[str, tuple[float, tuple[str, str]]] = OrderedDict()
+_WEATHER_CACHE: OrderedDict[str, tuple[float, dict]] = OrderedDict()
+_ADCODE_TTL = 7 * 86400
+
+
+def _cache_put(store: dict, key, value, *, now: float, ttl: float) -> None:
+    if ttl > 0:
+        expired = [k for k, v in list(store.items()) if now - v[0] >= ttl]
+        for k in expired:
+            store.pop(k, None)
+    while len(store) >= _CACHE_MAX:
+        if isinstance(store, OrderedDict):
+            store.popitem(last=False)
+        else:
+            store.pop(next(iter(store)))
+    store[key] = (now, value)
+    if isinstance(store, OrderedDict):
+        store.move_to_end(key)
+
+
+def adcode_for(name: str) -> str | None:
+    """本地快速表：城市名 / 省份名 / 6 位 adcode → adcode；不在表里返回 None。"""
+    s = (name or "").strip()
+    if not s:
+        return None
+    if s.isdigit() and len(s) >= 6:
+        return s
+    for suffix in _CITY_SUFFIX:
+        if s.endswith(suffix) and len(s) > len(suffix):
+            s = s[:-len(suffix)]
+            break
+    if s in CITY_ADCODE:
+        return CITY_ADCODE[s]
+    if s in PROVINCE_TO_CITY:
+        return CITY_ADCODE[PROVINCE_TO_CITY[s]]
+    return None
+
+
+def city_name_for(adcode: str) -> str:
+    code = str(adcode or "").strip()
+    for city, c in CITY_ADCODE.items():
+        if c == code:
+            return city
+    return code
+
+
+def resolve_adcode(name: str, key: str, *, timeout: int = 5,
+                   opener=urllib.request.urlopen) -> tuple[str | None, str]:
+    """解析任意国内城市/区县名 → (adcode, display_name)，先查本地表，再动态查高德并缓存。"""
+    raw = (name or "").strip()
+    if not raw:
+        return None, ""
+    local = adcode_for(raw)
+    if local:
+        return local, city_name_for(local) or raw
+    now = time.time()
+    with _CACHE_LOCK:
+        cached = _ADCODE_CACHE.get(raw)
+        if cached and now - cached[0] < _ADCODE_TTL:
+            _ADCODE_CACHE.move_to_end(raw)
+            return cached[1]
+    if not key:
+        return None, raw
+    qs = urllib.parse.urlencode({
+        "key": key, "keywords": raw, "subdistrict": "0", "output": "JSON",
+    })
+    try:
+        with opener(f"{_DISTRICT_URL}?{qs}", timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:
+        log.warning("动态解析城市 adcode 失败（%s）：%s", raw, _scrub_secret(exc))
+        return None, raw
+    if str(data.get("status")) != "1":
+        return None, raw
+    districts = data.get("districts") or []
+    if not districts:
+        return None, raw
+    first = districts[0]
+    code = str(first.get("adcode") or "").strip()
+    cname = str(first.get("name") or raw).strip()
+    if not code:
+        return None, raw
+    with _CACHE_LOCK:
+        _cache_put(_ADCODE_CACHE, raw, (code, cname), now=now, ttl=_ADCODE_TTL)
+    return code, cname
+
 
 def _match_city(name: str) -> str:
-    """名字（中/英/带后缀）→ 表里的城市键；对不上返回空串。"""
     s = (name or "").strip()
     if not s:
         return ""
-    if s in CITY_ADCODE:                       # 已经是中文键（含「深圳」这种）
+    if s in CITY_ADCODE:
         return s
-    if adcode_for(s):                          # 带「市/省」后缀或 adcode
+    if adcode_for(s):
         for city in CITY_ADCODE:
             if city in s or s.startswith(city):
                 return city
@@ -129,212 +225,137 @@ def _match_city(name: str) -> str:
     for en, city in CITY_EN.items():
         if low == en or low.startswith(en + " "):
             return city
-    return ""
+    return s.rstrip("市")
 
 
-def _city_from_amap(data: dict) -> str:
-    """高德逆地理响应 → 城市键。只在 `status == "1"` 时认。"""
-    if not isinstance(data, dict) or str(data.get("status")) != "1":
-        return ""
-    comp = ((data.get("regeocode") or {}).get("addressComponent") or {})
-    for key in ("city", "province", "district"):
-        got = _match_city(str(comp.get(key) or ""))
-        if got:
-            return got
-    return ""
-
-
-def _city_from_ipapi(data: dict) -> str:
-    """ip-api 响应 → 城市键。只在 `status == "success"` 时认（它的失败响应也是 200）。"""
-    if not isinstance(data, dict) or data.get("status") != "success":
-        return ""
-    return _match_city(str(data.get("city") or ""))
-
-
-_IPAPI_FIELDS = "status,message,city,regionName,country"
-
-
-def reverse_geocode(lat: float, lon: float, key: str, timeout: int = 8) -> dict:
-    """坐标 → 城市。**只把打码到 0.1 度的坐标发出去**（≈10km，判城市够、定不到住址）。
-
-    返回 `{city, adcode, detail, source}`；失败就是空 city（调用方据此回退到 IP）。
-    """
-    out = {"city": "", "adcode": "", "detail": "", "source": "高德逆地理"}
+def reverse_geocode(lat: float, lon: float, key: str, timeout: int = 5,
+                    opener=urllib.request.urlopen) -> dict:
+    """坐标 → 城市。先转 GCJ-02 并只发打码到 0.1°（≈10km）的坐标，不泄露精确住址。"""
+    out = {"city": "", "adcode": "", "district": "", "detail": "", "source": "高德逆地理"}
     if not key:
-        out["detail"] = "没配 WB_AMAP_KEY（逆地理用不了）"
+        out["detail"] = "未配置 WB_AMAP_KEY"
         return out
-    loc = f"{round(float(lon), 1)},{round(float(lat), 1)}"
-    url = "https://restapi.amap.com/v3/geocode/regeo?" + urllib.parse.urlencode(
+    glat, glon = wgs84_to_gcj02(float(lat), float(lon))
+    loc = f"{round(glon, 1)},{round(glat, 1)}"
+    url = _REGEO_URL + "?" + urllib.parse.urlencode(
         {"key": key, "location": loc, "extensions": "base", "output": "JSON"})
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
+        with opener(url, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except Exception as exc:
-        out["detail"] = f"{type(exc).__name__}: {exc}"[:120]
+        out["detail"] = _scrub_secret(f"{type(exc).__name__}: {exc}")[:120]
         log.warning("逆地理失败：%s", out["detail"])
         return out
-    city = _city_from_amap(data)
-    if not city:
-        out["detail"] = f"高德没有给出可识别的城市（status={data.get('status')}）"
+    if not isinstance(data, dict) or str(data.get("status")) != "1":
+        out["detail"] = f"高德逆地理返回失败（status={data.get('status') if isinstance(data, dict) else 'invalid'}）"
         return out
     comp = ((data.get("regeocode") or {}).get("addressComponent") or {})
-    out.update(city=city, adcode=adcode_for(city) or "",
-               detail=str(comp.get("district") or comp.get("city") or ""))
-    return out
-
-
-def city_by_ip(timeout: int = 8) -> dict:
-    """公网 IP → 城市（兜底路）。返回 `{city, adcode, detail, source}`。
-
-    为什么只当兜底：IP 是宽带出口，换城市也会骗人（实测同一台机器 IP 给出台中、
-    系统定位给出成都）。而且这是**唯一一条会把请求发给第三方的路**，
-    失败/认不出城市时宁可返回空，也不让一个"最像的"顶上。
-    """
-    out = {"city": "", "adcode": "", "detail": "", "source": "公网 IP"}
-    url = "http://ip-api.com/json/?" + urllib.parse.urlencode({"fields": _IPAPI_FIELDS})
-    try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except Exception as exc:
-        out["detail"] = f"{type(exc).__name__}: {exc}"[:120]
-        log.warning("IP 反查失败：%s", out["detail"])
-        return out
-    city = _city_from_ipapi(data)
+    raw_city = comp.get("city")
+    if isinstance(raw_city, list) or not raw_city:
+        raw_city = comp.get("province") or comp.get("district") or ""
+    city = _match_city(str(raw_city))
+    adcode = str(comp.get("adcode") or adcode_for(city) or "").strip()
     if not city:
-        out["detail"] = (f"IP 反查给的是「{data.get('city') or data.get('message') or '未知'}」，"
-                         f"不在我认识的城市表里")
+        out["detail"] = "高德未返回可识别的城市"
         return out
-    out.update(city=city, adcode=adcode_for(city) or "",
-               detail=f"{data.get('regionName') or ''} {data.get('country') or ''}".strip())
+    out.update(
+        city=city,
+        adcode=adcode,
+        district=str(comp.get("district") or ""),
+        detail=str(comp.get("district") or city),
+    )
     return out
 
 
-class WeatherCache:
-    """天气缓存。refresh() 可能联网（只在后台调），line() 永远只读缓存。"""
+def _call_amap_weather(adcode: str, key: str, extensions: str, timeout: int = 5,
+                       opener=urllib.request.urlopen) -> dict | None:
+    qs = urllib.parse.urlencode({"key": key, "city": adcode, "extensions": extensions})
+    with opener(f"{_WEATHER_URL}?{qs}", timeout=timeout) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    return data if str(data.get("status")) == "1" else None
 
-    def __init__(self, key: str, city: str, ttl: int = 3600):
-        self.key = key or ""
-        self.city = city or ""
-        self.ttl = max(60, int(ttl or 3600))
-        self._data: dict | None = None   # last-known-good
-        self._ts = 0.0
 
-    @property
-    def enabled(self) -> bool:
-        return bool(self.key and self.city)
+def query_weather(city: str, key: str, *, days: int = 2, ttl: int = 1800,
+                  cache: dict | None = None, timeout: int = 5,
+                  opener=urllib.request.urlopen) -> dict:
+    """按需查询任意城市实况与预报（带内存缓存，实况与预报独立容错降级）。"""
+    if not key:
+        return {"ok": False, "error": "未配置高德天气密钥（WB_AMAP_KEY）"}
+    adcode, display = resolve_adcode(city, key, timeout=timeout, opener=opener)
+    if not adcode:
+        return {"ok": False, "error": f"无法识别城市「{city}」"}
 
-    @property
-    def city_name(self) -> str:
-        """当前城市的名字（给用户看 / 写世界书用）。"""
-        return city_name_for(self.city)
+    store = cache if cache is not None else _WEATHER_CACHE
+    eff_ttl = max(60, int(ttl or 1800))
+    want_days = max(1, min(4, int(days or 2)))
+    now = time.time()
+    with _CACHE_LOCK:
+        cached = store.get(adcode)
+        if cached and now - cached[0] < eff_ttl:
+            if isinstance(store, OrderedDict):
+                store.move_to_end(adcode)
+            data = dict(cached[1])
+            data["forecasts"] = (data.get("forecasts") or [])[:want_days]
+            data["cached"] = True
+            return data
 
-    def set_city(self, city: str) -> None:
-        """换城市：清掉旧缓存（否则会把上一个城市的天气当新的注入进去）。"""
-        self.city = city or ""
-        self._data = None
-        self._ts = 0.0
+    base: dict = {}
+    fc: dict = {}
+    base_err: Exception | None = None
+    fc_err: Exception | None = None
+    try:
+        base = _call_amap_weather(adcode, key, "base", timeout=timeout, opener=opener) or {}
+    except Exception as exc:
+        base_err = exc
+        log.warning("高德实况天气请求失败（%s）：%s", city, _scrub_secret(exc))
+    try:
+        fc = _call_amap_weather(adcode, key, "all", timeout=timeout, opener=opener) or {}
+    except Exception as exc:
+        fc_err = exc
+        log.warning("高德预报天气请求失败（%s）：%s", city, _scrub_secret(exc))
 
-    def line(self) -> str | None:
-        """给注入用的一句话。只读缓存，永不阻塞、永不抛异常。
+    if base_err is not None and fc_err is not None:
+        if cached:
+            fallback = dict(cached[1])
+            fallback["forecasts"] = (fallback.get("forecasts") or [])[:want_days]
+            fallback["stale"] = True
+            return fallback
+        return {"ok": False, "error": f"天气接口请求失败：{type(base_err).__name__}"}
 
-        **必须把"这是哪天的天气"写出来**：跨天而缓存没刷新时（下面 refresh 有失败
-        重试与 TTL 两道门），一行不带日期的天气会被当成"今天"讲出去——用户
-        2026-09-29 的反馈正是"28 号的天气状态还挂着"。
-        """
-        d = self._data
-        if not d:
-            return None
-        parts = []
-        today_desc = d.get("day") or d.get("weather")
-        if d.get("date"):
-            parts.append(f"{d['date']}：{today_desc}")
-        else:
-            parts.append(str(today_desc))
-        if d.get("weather") and d.get("weather") != d.get("day"):
-            parts.append(f"实况{d['weather']}")
-        if d.get("temperature"):
-            parts.append(f"{d['temperature']}°C")
-        if d.get("wind"):
-            parts.append(d["wind"])
-        s = f"{d['city']}，" + "，".join(p for p in parts if p)
-        if d.get("tomorrow"):
-            s += f"；明天{d['tomorrow']}"
-            if d.get("tomorrow_high"):
-                s += f" {d['tomorrow_low']}~{d['tomorrow_high']}°C"
-        return s
+    lives = base.get("lives") or []
+    live = lives[0] if lives else {}
+    casts = ((fc.get("forecasts") or [{}])[0].get("casts") or [])
+    if not live.get("weather") and not casts:
+        return {"ok": False, "error": f"暂未查到「{display}」的天气数据"}
 
-    def refresh(self) -> dict | None:
-        """给后台用：缓存过期了就拉一次新的。
-
-        两条纪律（都是 2026-09-29 那轮反馈逼出来的）：
-        · **失败要可见**：老代码在失败路径上一行日志都没有，天塌了都不知道；
-        · **失败要能重试**：老代码无论成败都把 `_ts` 推到现在，于是一次网络抖动
-          会让天气冻结整整一个 TTL（默认一小时）——现在失败时把 `_ts` 设成
-          `now - ttl + FAIL_RETRY`，也就是**只等一小会儿就再试**。
-        """
-        if not self.enabled:
-            return None
-        now = time.time()
-        if now - self._ts < self.ttl:
-            return self._data
-        try:
-            fresh = self._fetch()
-        except Exception as exc:
-            log.warning("天气接口请求失败：%s: %s", type(exc).__name__, exc)
-            fresh = None
-        if fresh:
-            self._data = fresh
-            log.info("天气已刷新：%s", self.line())
-            self._ts = now
-        else:
-            log.warning("天气刷新失败（结构见上一条日志）；%d 秒后再试，"
-                        "当前仍用上一次的好数据", FAIL_RETRY)
-            self._ts = now - self.ttl + FAIL_RETRY
-        return self._data
-
-    def _fetch(self) -> dict | None:
-        # 实况（`extensions=base`）**可能返回空数组**：高德对某些 adcode / 某些时段
-        # 只给预报不给实况。老代码在这里 `return None`，于是连预报一起丢、
-        # 缓存永不更新、**一行日志都没有**——用户 2026-09-29 的反馈
-        # （slots 里挂着 28 号的天气、她还在说"今天晴 30 度"）就是这么来的。
-        # 现在的口径：**实况缺了也要把预报用起来**，缺什么就在行里少说什么。
-        base = self._call({"extensions": "base"}) or {}
-        lives = base.get("lives") or []
-        live = lives[0] if lives else {}
-        fc = self._call({"extensions": "all"}) or {}
-        casts = ((fc.get("forecasts") or [{}])[0].get("casts") or [])
-        today = casts[0] if casts else {}
-        tomorrow = casts[1] if len(casts) > 1 else {}
-        if not live.get("weather") and not today.get("dayweather"):
-            # 两边都没有才算失败（这时才返回 None，让调用方保留 last-known-good）
-            log.warning("天气接口没给出可用数据：实况=%s 预报=%s（city=%s）",
-                        bool(lives), bool(casts), self.city)
-            return None
-        if not live.get("weather"):
-            log.info("天气实况为空、只有预报（city=%s，预报日=%s）——按预报注入",
-                     self.city, today.get("date"))
-        return {
-            # 城市名优先取实况里的；实况为空时退回**从 adcode 反查**
-            # （预报响应里没有城市名，直接用 adcode 注入会写成"440300，小雨"）
-            "city": ((live.get("city") or "").replace("市", "")
-                     or city_name_for(self.city) or self.city),
-            "weather": live.get("weather") or today.get("dayweather"),
-            "temperature": live.get("temperature") or today.get("daytemp"),
-            "wind": (f"{live.get('winddirection', '')}风 {live.get('windpower', '')}".strip()
-                     if live.get("winddirection") or live.get("windpower") else ""),
-            "day": today.get("dayweather"),
-            "night": today.get("nightweather"),
-            "date": today.get("date"),
-            # 明天预报必须有：被问「明天要不要带伞」是最常见的天气问题，
-            # 只注今天她只能答「我不知道明天的」——留证 #3 抓到的缺口。
-            "tomorrow": tomorrow.get("dayweather"),
-            "tomorrow_low": tomorrow.get("nighttemp"),
-            "tomorrow_high": tomorrow.get("daytemp"),
-            "reporttime": live.get("reporttime") or fc.get("reporttime"),
+    today = casts[0] if casts else {}
+    forecasts = [
+        {
+            "date": c.get("date"),
+            "day_weather": c.get("dayweather"),
+            "night_weather": c.get("nightweather"),
+            "temp_low": c.get("nighttemp"),
+            "temp_high": c.get("daytemp"),
+            "wind": f"{c.get('daywind', '')}风 {c.get('daypower', '')}".strip(),
         }
-
-    def _call(self, extra: dict) -> dict | None:
-        qs = urllib.parse.urlencode({"key": self.key, "city": self.city, **extra})
-        with urllib.request.urlopen(f"{_URL}?{qs}", timeout=4) as r:
-            data = json.loads(r.read().decode("utf-8"))
-        return data if str(data.get("status")) == "1" else None
+        for c in casts[:4]
+    ]
+    result = {
+        "ok": True,
+        "city": (live.get("city") or "").replace("市", "") or display,
+        "adcode": adcode,
+        "date": today.get("date") or "",
+        "weather": live.get("weather") or today.get("dayweather") or "",
+        "temperature": live.get("temperature") or today.get("daytemp") or "",
+        "humidity": live.get("humidity") or "",
+        "wind": (f"{live.get('winddirection', '')}风 {live.get('windpower', '')}".strip()
+                 if live.get("winddirection") or live.get("windpower") else ""),
+        "reporttime": live.get("reporttime") or fc.get("reporttime") or "",
+        "forecasts": forecasts,
+        "cached": False,
+    }
+    with _CACHE_LOCK:
+        _cache_put(store, adcode, result, now=now, ttl=eff_ttl)
+    out = dict(result)
+    out["forecasts"] = forecasts[:want_days]
+    return out

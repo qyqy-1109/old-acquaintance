@@ -301,14 +301,14 @@ class PasswordAuthTests(unittest.TestCase):
             active_retry = self.client.post("/api/auth/legacy", headers=self.bearer(token))
         self.assertEqual(active_retry.status_code, 200, active_retry.text)
 
-    def test_custom_life_file_makes_account_nonempty_for_legacy_claim(self):
+    def test_custom_kernel_file_makes_account_nonempty_for_legacy_claim(self):
         (self.root / "world.json").write_text(
             json.dumps({"entries": [{"text": "旧世界", "source": "manual"}]}),
             encoding="utf8")
         account_dir = self.root / "users" / NAME
         account_dir.mkdir(parents=True)
-        (account_dir / "life.json").write_text(
-            json.dumps({"cares": "她自己钉下的牵挂"}), encoding="utf8")
+        (account_dir / "kernel.json").write_text(
+            json.dumps({"name": "自定义", "core": "独立内核", "custom": True}), encoding="utf8")
         token = self.setup_account(inherit=False)
 
         status = self.client.get("/api/auth/legacy", headers=self.bearer(token))
@@ -349,48 +349,39 @@ class PasswordAuthTests(unittest.TestCase):
             encoding="utf8")
         account_dir = self.root / "users" / NAME
         account_dir.mkdir(parents=True)
-        from app.models.life import DEFAULT_LIFE
-        from app.models.personality import DEFAULT_PERSONALITY
-        from app.models.relationship import DEFAULT_RELATIONSHIP
-        personality = {"current": DEFAULT_PERSONALITY, "history": []}
-        relationship = dict(DEFAULT_RELATIONSHIP)
-        relationship["since"] = "2026-10-06"
-        relationship["events"] = []
-        relationship["history"] = []
-        (account_dir / "personality.json").write_text(json.dumps(personality), encoding="utf8")
-        (account_dir / "life.json").write_text(json.dumps(DEFAULT_LIFE), encoding="utf8")
-        (account_dir / "relationship.json").write_text(json.dumps(relationship), encoding="utf8")
+        from app.domain.kernel import DEFAULT_KERNEL
+        (account_dir / "kernel.json").write_text(json.dumps(DEFAULT_KERNEL), encoding="utf8")
         token = self.setup_account(inherit=False)
 
         status = self.client.get("/api/auth/legacy", headers=self.bearer(token))
         self.assertEqual(status.status_code, 200, status.text)
         self.assertEqual(status.json()["available"], True)
 
-    def test_relationship_customization_is_independent_data(self):
-        (self.root / "relationship.json").write_text(
-            json.dumps({"stage": "亲密", "call_note": "她自己定下的称呼"}), encoding="utf8")
+    def test_kernel_customization_is_independent_data(self):
+        (self.root / "kernel.json").write_text(
+            json.dumps({"name": "自定义", "core": "自定义内核", "custom": True}), encoding="utf8")
         self.assertTrue(auth.data_available(self.root))
 
-    def test_quarantined_or_unreadable_personality_is_not_empty_data(self):
-        retained = self.root / "personality.json.corrupt"
-        retained.write_bytes(b'{"current": {"name": "unfinished')
+    def test_quarantined_or_unreadable_kernel_is_not_empty_data(self):
+        retained = self.root / "kernel.json.corrupt"
+        retained.write_bytes(b'{"name": "unfinished')
         self.assertTrue(auth.data_available(self.root))
         retained.unlink()
-        (self.root / "personality.json").write_bytes(b"\xff\xfe\x00")
+        (self.root / "kernel.json").write_bytes(b"\xff\xfe\x00")
         self.assertTrue(auth.data_available(self.root))
 
-    def test_summary_and_pending_memory_are_not_empty_history(self):
-        path = self.root / "memory.db"
+    def test_summary_in_memory_db_is_not_empty_history(self):
+        path = self.root / "memory_v2.db"
         with closing(sqlite3.connect(path)) as con, con:
             con.execute("CREATE TABLE summaries (session TEXT, text TEXT, cursor INTEGER)")
-            con.execute("CREATE TABLE pending (text TEXT, kind TEXT)")
+            con.execute("CREATE TABLE open_loops (id INTEGER PRIMARY KEY, topic TEXT, summary TEXT)")
         self.assertFalse(auth.data_available(self.root))
         with closing(sqlite3.connect(path)) as con, con:
             con.execute("INSERT INTO summaries VALUES ('default', '过去发生过的事', 1)")
         self.assertTrue(auth.data_available(self.root))
         with closing(sqlite3.connect(path)) as con, con:
             con.execute("DELETE FROM summaries")
-            con.execute("INSERT INTO pending VALUES ('还在等向量的记忆', 'fact')")
+            con.execute("INSERT INTO open_loops VALUES (1, '体检', '周五早上体检')")
         self.assertTrue(auth.data_available(self.root))
 
     def test_legacy_claim_rejects_independent_data_and_existing_root_owner(self):

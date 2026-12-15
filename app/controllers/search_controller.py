@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Search active memories, world book and message history."""
+"""Search active memories, world book and message history through domain APIs."""
 
 from __future__ import annotations
 
 from fastapi import APIRouter, Query, Request
 
-from app.controllers.chat_controller import svc
+from app.controllers.deps import svc
 
 router = APIRouter(prefix="/api/search", tags=["search"])
 
@@ -16,26 +16,29 @@ def search(request: Request, q: str = Query(..., min_length=1, max_length=80)) -
     if not query:
         return {"query": "", "memories": [], "world": [], "messages": []}
     service = svc(request)
-    store = service.store
-    with store._lock:
-        memory_rows = store.db.execute(
-            "SELECT text,kind,event_date,actor FROM memories "
-            "WHERE archived_at IS NULL AND instr(text, ?) > 0 "
-            "ORDER BY id DESC LIMIT 10", (query,)).fetchall()
-        message_rows = store.db.execute(
-            "SELECT session,seq,role,content,ts FROM messages "
-            "WHERE instr(COALESCE(content,''), ?) > 0 "
-            "ORDER BY ts DESC LIMIT 20", (query,)).fetchall()
+    memories = service.store.search_memories(query, embed_fn=None, limit=10, touch_hits=False)
+    world_hits = service.world.search(query, embed_fn=None, limit=10)
+    message_rows = service.store.search_messages(query, limit=20)
     titles = {item["id"]: item["title"] for item in service.sessions()["items"]}
     return {
         "query": query,
-        "memories": [{"text": row["text"], "kind": row["kind"],
-                      "event_date": row["event_date"], "actor": row["actor"]}
-                     for row in memory_rows],
-        "world": [{"text": entry["text"]} for entry in service.world.entries
-                  if query in entry["text"]][:10],
-        "messages": [{"session": row["session"], "session_title": titles.get(
-            row["session"], row["session"]), "seq": int(row["seq"]),
-            "role": row["role"], "content": str(row["content"] or "")[:300],
-            "ts": row["ts"]} for row in message_rows],
+        "memories": [
+            {"id": m["id"], "text": m["text"], "kind": m["kind"], "event_date": m.get("event_date")}
+            for m in memories
+        ],
+        "world": [
+            {"id": w["id"], "subject": w["subject"], "content": w["content"], "text": w["content"]}
+            for w in world_hits
+        ],
+        "messages": [
+            {
+                "session": row["session"],
+                "session_title": titles.get(row["session"], row["session"]),
+                "seq": int(row["seq"]),
+                "role": row["role"],
+                "content": row["content"],
+                "ts": row["ts"],
+            }
+            for row in message_rows
+        ],
     }

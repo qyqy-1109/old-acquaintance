@@ -18,27 +18,33 @@ from app.log import get
 log = get("llm")
 
 # 被截断的 JSON 常见的几种残缺尾巴，逐个试着补回来
-_TAILS = ("", "}", "]}", '"}', '"}}', "]}}")
+_TAILS = (
+    "",
+    "}",
+    "]}",
+    '"}',
+    '"]}',
+    "}]}",
+    '"}]}',
+    '"}}',
+    "]}}",
+    '"]}}',
+    "}}",
+    "}]}}",
+)
 
 
-def parse_json(text: str) -> dict | None:
-    """从模型回复里抠出第一个 JSON 对象；缺尾巴的试着补回去。"""
-    if not text:
-        return None
-    stripped = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
-    m = re.search(r"\{.*\}", stripped, flags=re.S)
-    if m:
-        candidates = [m.group(0)]
-    else:
-        # `B7`（工单二）：括号没闭合的**截断回复**走不到上面——`\{.*\}` 本身就要求有闭括号，
-        # 于是下面那圈 `_TAILS` 补尾成了死代码（实测 `parse_json('{"facts": ["a","b"]')` → None）。
-        # 这里从**第一个 `{`** 起截一段当候选，交给同一个补尾循环去试。
-        start = stripped.find("{")
-        candidates = [stripped[start:]] if start >= 0 else []
-    for raw in candidates:
+def _try_tail_repair(raw: str) -> dict | None:
+    """尝试清理悬空尾逗号并补全截断尾巴。"""
+    cleaned = re.sub(r",\s*$", "", raw.rstrip())
+    no_inner_comma = re.sub(r",\s*([}\]])", r"\1", cleaned)
+    variants = [cleaned]
+    if no_inner_comma != cleaned:
+        variants.append(no_inner_comma)
+    for cand in variants:
         for tail in _TAILS:
             try:
-                data = json.loads(raw + tail)
+                data = json.loads(cand + tail)
             except Exception:
                 continue
             if isinstance(data, dict):
@@ -46,20 +52,63 @@ def parse_json(text: str) -> dict | None:
     return None
 
 
-def strings(data: dict | None, *keys: str) -> list[str]:
-    """把 JSON 里的某个数组字段安全地取成字符串列表，去重去空。"""
+def parse_json(text: str) -> dict | None:
+    """从模型回复里抠出第一个 JSON 对象；优先 raw_decode，缺尾巴时再尝试补尾修复。"""
+    if not text:
+        return None
+    stripped = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
+    first_brace = stripped.find("{")
+    if first_brace < 0:
+        return None
+
+    decoder = json.JSONDecoder()
+    later_match: dict | None = None
+    idx = first_brace
+    while True:
+        pos = stripped.find("{", idx)
+        if pos < 0:
+            break
+        try:
+            obj, _ = decoder.raw_decode(stripped, pos)
+        except ValueError:
+            idx = pos + 1
+            continue
+        if isinstance(obj, dict):
+            if pos == first_brace:
+                return obj
+            later_match = obj
+            break
+        idx = pos + 1
+
+    repaired = _try_tail_repair(stripped[first_brace:])
+    if repaired is not None:
+        return repaired
+    return later_match
+
+
+def strings(data: dict | None, *keys: str, min_len: int = 1) -> list[str]:
+    """把 JSON 里的某个数组/单值字段安全地取成字符串列表，去重去空且绝不逐字拆串。"""
     out: list[str] = []
     if not isinstance(data, dict):
         return out
+    floor = max(1, int(min_len or 1))
     for key in keys:
         raw = data.get(key)
-        if isinstance(raw, str):
+        if isinstance(raw, (str, dict)):
             raw = [raw]
         if not isinstance(raw, list):
             continue
         for item in raw:
-            s = str(item).strip()
-            if s and s not in out:
+            if item is None or isinstance(item, bool):
+                continue
+            if isinstance(item, dict):
+                val = item.get("text")
+                s = str(val).strip() if isinstance(val, str) else ""
+            elif isinstance(item, (str, int, float)):
+                s = str(item).strip()
+            else:
+                continue
+            if len(s) >= floor and s not in out:
                 out.append(s)
     return out
 
@@ -103,11 +152,6 @@ def chat_text(client, model: str, messages: list[dict], temperature: float = 0.7
         log.warning("调用失败：%s: %s", type(exc).__name__, exc)
         return ""
     text = (resp.choices[0].message.content or "") if resp.choices else ""
-    if not text.strip():
-        try:
-            text = resp.model_dump()["choices"][0]["message"].get("reasoning_content") or ""
-        except Exception:
-            pass
     return text.strip()
 
 

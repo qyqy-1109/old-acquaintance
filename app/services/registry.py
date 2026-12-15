@@ -91,10 +91,12 @@ def _recycle(protect: str = "") -> None:
 
 def acquire(user_id: str = "") -> str:
     """标记"这个用户正在被使用"，返回 uid（交给 `release` 用）。"""
-    from app.services import auth
     with _lock:
-        uid = auth.storage_uid((user_id or "").strip())
-        get(user_id)
+        svc = get(user_id)
+        uid = getattr(svc, "user_id", None)
+        if uid is None:
+            from app.services import auth
+            uid = auth.storage_uid((user_id or "").strip())
         _refs[uid] = _refs.get(uid, 0) + 1
     return uid
 
@@ -114,7 +116,9 @@ def borrow(user_id: str = ""):
     """借出一个实例：进入时计数 +1、退出 -1。请求路径推荐用这个。"""
     uid = acquire(user_id)
     try:
-        yield _services.get(uid)
+        with _lock:
+            svc = _services.get(uid)
+        yield svc
     finally:
         release(uid)
 
@@ -209,12 +213,15 @@ def reload_all() -> bool:
     with _lock:
         if any(count > 0 for count in _refs.values()):
             return False
-        for svc in list(_services.values()):
+        for uid in list(_services):
+            svc = _services[uid]
             try:
                 svc.close()
             except Exception as exc:
                 log.error("重载时关闭实例失败：%s", exc)
                 return False
+            _services.pop(uid, None)
+            _refs.pop(uid, None)
         _services.clear()
         _refs.clear()
     return True

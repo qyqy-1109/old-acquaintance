@@ -2,7 +2,7 @@
 """Runtime settings written from the web UI.
 
 Secrets entered in the browser are stored in ``DATA_DIR/settings.json`` rather than
-``.env`` so they survive Docker volume restores and read-only source mounts.  Real
+``.env`` so they survive Docker volume restores and read-only source mounts. Real
 environment variables still win: a value injected by the deployment is never
 overwritten by this file.
 """
@@ -15,7 +15,7 @@ from typing import Iterable
 
 from app.utils.jsonfile import write_json_atomic
 
-# Keys the settings page may edit.  Everything else stays deployment-owned.
+# Keys the settings page may edit. Everything else stays deployment-owned.
 KEYS: tuple[str, ...] = (
     "WB_API_KEY",
     "WB_BASE_URL",
@@ -27,14 +27,24 @@ KEYS: tuple[str, ...] = (
     "WB_EMBED_MODEL",
     "WB_EMBED_DIMENSIONS",
     "WB_EXTRACT_MODEL",
+    "WB_CHAT_NO_THINK",
+    "WB_VISION_API_KEY",
+    "WB_VISION_BASE_URL",
+    "WB_VISION_MODEL",
     "WB_TTS_API_KEY",
+    "WB_TTS_ENABLED",
     "WB_AMAP_KEY",
-    "WB_EMOTION_API_KEY",
+    "WB_AMAP_CITY",
+    "WB_GEO_LOCAL_ENABLED",
 )
 
 SECRET_KEYS = frozenset({
-    "WB_API_KEY", "WB_CHAT_API_KEY", "WB_EMBED_API_KEY",
-    "WB_TTS_API_KEY", "WB_AMAP_KEY", "WB_EMOTION_API_KEY",
+    "WB_API_KEY",
+    "WB_CHAT_API_KEY",
+    "WB_EMBED_API_KEY",
+    "WB_VISION_API_KEY",
+    "WB_TTS_API_KEY",
+    "WB_AMAP_KEY",
 })
 
 DEFAULTS: dict[str, str] = {
@@ -45,11 +55,17 @@ DEFAULTS: dict[str, str] = {
     "WB_EMBED_MODEL": "qwen3.7-text-embedding",
     "WB_EMBED_DIMENSIONS": "2048",
     "WB_EXTRACT_MODEL": "mimo-v2.6-flash",
+    "WB_CHAT_NO_THINK": "off",
+    "WB_VISION_BASE_URL": "",
+    "WB_VISION_MODEL": "",
+    "WB_TTS_ENABLED": "1",
+    "WB_AMAP_CITY": "",
+    "WB_GEO_LOCAL_ENABLED": "0",
 }
 
 
 def load(path: str) -> dict[str, str]:
-    """Read known string values; corrupt or missing files mean "no overrides"."""
+    """Read known string values; corrupt or missing files mean no overrides."""
     try:
         with open(path, encoding="utf-8") as f:
             raw = json.load(f)
@@ -75,7 +91,7 @@ def save(path: str, updates: dict[str, str], clear: Iterable[str] = ()) -> dict[
         else:
             current.pop(key, None)
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    write_json_atomic(path, current)
+    write_json_atomic(path, current, mode=0o600)
     _restrict_permissions(path)
     return current
 
@@ -95,4 +111,6 @@ def mask(value: str) -> str:
         return ""
     if len(value) <= 8:
         return "****"
+    if len(value) <= 12:
+        return value[:2] + "…" + value[-2:]
     return value[:4] + "…" + value[-4:]

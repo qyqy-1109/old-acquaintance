@@ -2,15 +2,29 @@
   "name": "old-acquaintance-frontend",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.6.0"
+  },
   "scripts": {
-    "build:frontend": "node scripts/build-frontend.mjs",
-    "test:frontend": "node --test tests/frontend.test.mjs tests/bubble.test.mjs tests/life-board.test.mjs"
+    "dev:frontend": "vite --config frontend/vite.config.ts",
+    "build:frontend": "vite build --config frontend/vite.config.ts",
+    "typecheck:frontend": "tsc -p frontend/tsconfig.json --noEmit",
+    "test:frontend": "node --experimental-strip-types --test tests/frontend.test.mjs tests/bubble.test.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "motion": "^12.15.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
   },
   "devDependencies": {
-    "@tailwindcss/cli": "^4.1.0",
+    "@tailwindcss/vite": "^4.1.8",
+    "@types/react": "^19.1.6",
+    "@types/react-dom": "^19.1.5",
+    "@vitejs/plugin-react": "^4.5.1",
     "eventsource-parser": "^3.0.0",
-    "lucide-static": "^0.468.0",
-    "playwright": "^1.63.0",
-    "tailwindcss": "^4.1.0"
+    "tailwindcss": "^4.1.8",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
   }
 }

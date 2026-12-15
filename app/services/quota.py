@@ -41,9 +41,10 @@ def check(uid: str = "") -> tuple[bool, str]:
     if DAILY_TURNS <= 0:
         return True, ""
     key = _key(uid)
+    today = _today()
     with _lock:
-        day, n = _used.get(key, (_today(), 0))
-        if day != _today():                     # 跨天自动重置
+        day, n = _used.get(key, (today, 0))
+        if day != today:                        # 跨天自动重置
             n = 0
     if n >= DAILY_TURNS:
         return False, (f"今天的额度用完了（{n}/{DAILY_TURNS} 轮）。额度每天零点恢复——"
@@ -51,16 +52,49 @@ def check(uid: str = "") -> tuple[bool, str]:
     return True, ""
 
 
+def try_reserve(uid: str = "", n: int = 1) -> tuple[bool, str]:
+    """原子检查并预扣配额，防止并发请求穿透每日上限。返回 (是否放行, 拒绝理由)。"""
+    if DAILY_TURNS <= 0 or n <= 0:
+        return True, ""
+    key = _key(uid)
+    today = _today()
+    with _lock:
+        day, cur = _used.get(key, (today, 0))
+        if day != today:
+            cur = 0
+        if cur + n > DAILY_TURNS:
+            return False, (f"今天的额度用完了（{cur}/{DAILY_TURNS} 轮）。额度每天零点恢复——"
+                           f"明天再来找我聊呀，我在的。")
+        _used[key] = (today, cur + n)
+        return True, ""
+
+
+def refund(uid: str = "", n: int = 1) -> None:
+    """退还预扣但未实际交付的配额（如模型空回复或连接失败）。"""
+    if n <= 0:
+        return
+    key = _key(uid)
+    today = _today()
+    with _lock:
+        day, cur = _used.get(key, (today, 0))
+        if day != today:
+            return
+        _used[key] = (today, max(0, cur - n))
+
+
 def spend(uid: str = "", n: int = 1) -> int:
     """记一笔用量，返回今日累计。"""
+    if n <= 0:
+        return used(uid)
     key = _key(uid)
+    today = _today()
     with _lock:
-        day, used = _used.get(key, (_today(), 0))
-        if day != _today():
-            used = 0
-        used += n
-        _used[key] = (_today(), used)
-        return used
+        day, cur = _used.get(key, (today, 0))
+        if day != today:
+            cur = 0
+        cur += n
+        _used[key] = (today, cur)
+        return cur
 
 
 def used(uid: str = "") -> int:

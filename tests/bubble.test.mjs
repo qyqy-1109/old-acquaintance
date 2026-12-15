@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BubbleSplitter, MARK } from "../app/views/js/bubble.js";
+import { BubbleSplitter, MARK } from "../frontend/src/lib/bubbles.ts";
 
 /** 模拟前端：按 index 落气泡，每条写的是**完整文本快照**（不是追加）。
  *  这才是真实契约——事件发了几次是实现细节，最终几条气泡长什么样才是行为。 */
@@ -140,4 +140,66 @@ test("a marker at the start of a line splits, and the rest of that line starts t
   assert.deepEqual(bubbles(["甲\n@@@ 乙\n@@@ 丙"]), ["甲", "乙", "丙"]);
   assert.deepEqual(bubbles(["甲\n  @@@  乙"]), ["甲", "乙"], "标记前后的空白不算");
   assert.deepEqual(bubbles(["甲@@@乙"]), ["甲", "乙"], "句中标记也要切开");
+});
+
+test("breakBubble flushes pending text before tool execution and opens a new bubble slot", () => {
+  const emitted = [];
+  const splitter = new BubbleSplitter({ onMessage: (text, index) => emitted.push({ index, text }) });
+  splitter.push("我先查一下天气");
+  assert.deepEqual(emitted, [{ index: 0, text: "我先查一下天气" }]);
+  splitter.breakBubble();
+  assert.deepEqual(splitter.segments, ["我先查一下天气"]);
+  assert.equal(splitter.buffer, "");
+  assert.equal(splitter.slot, -1);
+
+  splitter.push("杭州今天晴，24度。");
+  splitter.end();
+  assert.deepEqual(splitter.segments, ["我先查一下天气", "杭州今天晴，24度。"]);
+  assert.deepEqual(emitted.at(-1), { index: 1, text: "杭州今天晴，24度。" });
+});
+
+test("breakBubble respects the max bubble cap by merging overflow into the last slot", () => {
+  const items = [];
+  const splitter = new BubbleSplitter({ max: 2, onMessage: (text, index) => { items[index] = text; } });
+  splitter.push("第一段");
+  splitter.breakBubble();
+  splitter.push("第二段");
+  splitter.breakBubble();
+  splitter.push("第三段");
+  splitter.end();
+  assert.deepEqual(items, ["第一段", "第二段\n第三段"]);
+  assert.deepEqual(splitter.segments, ["第一段", "第二段\n第三段"]);
+});
+
+test("repeated or empty breakBubble calls never emit blank bubbles", () => {
+  const emitted = [];
+  const splitter = new BubbleSplitter({ onMessage: (text, index) => emitted.push({ index, text }) });
+  splitter.breakBubble();
+  splitter.breakBubble();
+  assert.deepEqual(emitted, []);
+  assert.deepEqual(splitter.segments, []);
+
+  splitter.push("先等我一下");
+  splitter.breakBubble();
+  splitter.breakBubble();
+  splitter.push("   \n  ");
+  splitter.breakBubble();
+  splitter.push("查好了");
+  splitter.end();
+  assert.deepEqual(splitter.segments, ["先等我一下", "查好了"]);
+});
+
+test("breakBubble commits text that was holding back a trailing @ prefix", () => {
+  const emitted = [];
+  const splitter = new BubbleSplitter({ onMessage: (text, index) => emitted.push({ index, text }) });
+  splitter.push("联系我@");
+  assert.deepEqual(emitted, [{ index: 0, text: "联系我" }], "流式期间末尾单个 @ 先按住");
+  splitter.breakBubble();
+  assert.deepEqual(splitter.segments, ["联系我@"]);
+  assert.deepEqual(emitted.at(-1), { index: 0, text: "联系我@" });
+
+  splitter.push("查完回来了");
+  splitter.end();
+  assert.deepEqual(splitter.segments, ["联系我@", "查完回来了"]);
+  assert.deepEqual(emitted.at(-1), { index: 1, text: "查完回来了" });
 });

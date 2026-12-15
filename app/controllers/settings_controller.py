@@ -1,11 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Web settings: model credentials entered before/after login.
-
-The page never receives a full secret back.  Values are stored in
-``DATA_DIR/settings.json``; real environment variables always win.  Saving tries a
-controlled rebuild of cached services and falls back to "restart required" when a
-conversation or background memory write is still in flight.
-"""
+"""Web settings: model & sensory credentials entered before/after login."""
 
 from __future__ import annotations
 
@@ -17,7 +11,7 @@ from openai import OpenAI
 from pydantic import BaseModel, Field
 
 from app import config
-from app.controllers.chat_controller import _admin_ok
+from app.controllers.deps import admin_ok, same_origin
 from app.services import registry, worker
 from app.utils import settings_store
 
@@ -34,9 +28,7 @@ class TestIn(BaseModel):
 
 
 def _same_origin(request: Request) -> None:
-    origin = request.headers.get("Origin")
-    if origin and origin.rstrip("/").lower() != str(request.base_url).rstrip("/").lower():
-        raise HTTPException(status_code=403, detail="请从本服务的设置页面提交。")
+    same_origin(request, "请从本服务的设置页面提交。")
 
 
 def _validate(values: dict[str, str], clear: list[str]) -> None:
@@ -68,7 +60,8 @@ def _managed_conflict(keys) -> None:
     if bad:
         raise HTTPException(
             status_code=409,
-            detail="这些配置由部署环境变量提供，不能在页面修改：" + "、".join(bad))
+            detail="这些配置由部署环境变量提供，不能在页面修改：" + "、".join(bad),
+        )
 
 
 def _pick(values: dict[str, str], key: str, fallback: str) -> str:
@@ -76,14 +69,17 @@ def _pick(values: dict[str, str], key: str, fallback: str) -> str:
 
 
 def _test_connection(values: dict[str, str]) -> dict:
-    chat_key = _pick(values, "WB_CHAT_API_KEY", "") or _pick(values, "WB_API_KEY", "") \
-        or config.CHAT_API_KEY or config.API_KEY
-    chat_base = _pick(values, "WB_CHAT_BASE_URL", "") or _pick(values, "WB_BASE_URL", "") \
-        or config.CHAT_BASE_URL
+    chat_key = (_pick(values, "WB_CHAT_API_KEY", "") or _pick(values, "WB_API_KEY", "")
+                or config.CHAT_API_KEY or config.API_KEY)
+    chat_base = (_pick(values, "WB_CHAT_BASE_URL", "") or _pick(values, "WB_BASE_URL", "")
+                 or config.CHAT_BASE_URL)
     chat_model = _pick(values, "WB_MODEL", config.MODEL)
     embed_key = _pick(values, "WB_EMBED_API_KEY", config.EMBED_API_KEY)
     embed_base = _pick(values, "WB_EMBED_BASE_URL", config.EMBED_BASE_URL)
     embed_model = _pick(values, "WB_EMBED_MODEL", config.EMBED_MODEL)
+    vision_key = _pick(values, "WB_VISION_API_KEY", config.VISION_API_KEY)
+    vision_base = _pick(values, "WB_VISION_BASE_URL", config.VISION_BASE_URL)
+    vision_model = _pick(values, "WB_VISION_MODEL", config.VISION_MODEL)
 
     def safe(exc: Exception) -> str:
         text = f"{type(exc).__name__}: {exc}"
@@ -91,7 +87,7 @@ def _test_connection(values: dict[str, str]) -> dict:
             return "服务返回了 HTML 页面，请检查 API 地址是否指向 OpenAI 兼容端点"
         text = re.sub(r"<[^>]+>", " ", text)
         text = re.sub(r"\s+", " ", text).strip()
-        for secret in (chat_key, embed_key):
+        for secret in (chat_key, embed_key, vision_key):
             if secret:
                 text = text.replace(secret, "***")
         return text[:240]
@@ -99,9 +95,9 @@ def _test_connection(values: dict[str, str]) -> dict:
     if not chat_key:
         chat = {"ok": False, "message": "缺少主对话 API Key（WB_CHAT_API_KEY 或 WB_API_KEY）"}
     else:
+        client = None
         try:
-            client = OpenAI(api_key=chat_key, base_url=chat_base,
-                            timeout=10.0, max_retries=0)
+            client = OpenAI(api_key=chat_key, base_url=chat_base or None, timeout=10.0, max_retries=0)
             client.chat.completions.create(
                 model=chat_model,
                 messages=[{"role": "user", "content": "ping"}],
@@ -110,29 +106,64 @@ def _test_connection(values: dict[str, str]) -> dict:
             chat = {"ok": True, "message": f"主对话可用（{chat_model}）"}
         except Exception as exc:
             chat = {"ok": False, "message": "主对话连接失败：" + safe(exc)}
+        finally:
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
 
     if not embed_key:
         embedding = {"ok": False, "message": "缺少 embedding API Key（WB_EMBED_API_KEY）"}
     else:
+        client = None
         try:
-            client = OpenAI(api_key=embed_key, base_url=embed_base,
-                            timeout=10.0, max_retries=0)
+            client = OpenAI(api_key=embed_key, base_url=embed_base or None, timeout=10.0, max_retries=0)
             client.embeddings.create(model=embed_model, input=["ping"])
             embedding = {"ok": True, "message": f"Embedding 可用（{embed_model}）"}
         except Exception as exc:
             embedding = {"ok": False, "message": "Embedding 连接失败：" + safe(exc)}
-    return {"chat": chat, "embedding": embedding}
+        finally:
+            if client is not None:
+                try:
+                    client.close()
+                except Exception:
+                    pass
+
+    result: dict = {"chat": chat, "embedding": embedding}
+    if vision_key or vision_base or vision_model:
+        if not (vision_key and vision_base and vision_model):
+            result["vision"] = {"ok": False, "message": "视觉模型需同时填写 Key、地址与模型名"}
+        else:
+            client = None
+            try:
+                client = OpenAI(api_key=vision_key, base_url=vision_base or None, timeout=10.0, max_retries=0)
+                client.chat.completions.create(
+                    model=vision_model,
+                    messages=[{"role": "user", "content": "ping"}],
+                    max_tokens=1, temperature=0,
+                )
+                result["vision"] = {"ok": True, "message": f"视觉模型可用（{vision_model}）"}
+            except Exception as exc:
+                result["vision"] = {"ok": False, "message": "视觉模型连接失败：" + safe(exc)}
+            finally:
+                if client is not None:
+                    try:
+                        client.close()
+                    except Exception:
+                        pass
+    return result
 
 
 @router.get("")
 def get_settings(request: Request) -> dict:
-    _admin_ok(request)
+    admin_ok(request)
     return config.keys_status()
 
 
 @router.post("/test")
 def test_settings(body: TestIn, request: Request) -> dict:
-    _admin_ok(request)
+    admin_ok(request)
     _same_origin(request)
     _validate(body.values, [])
     return _test_connection(body.values)
@@ -140,7 +171,7 @@ def test_settings(body: TestIn, request: Request) -> dict:
 
 @router.post("")
 def save_settings(body: SettingsIn, request: Request) -> dict:
-    _admin_ok(request)
+    admin_ok(request)
     _same_origin(request)
     _validate(body.values, body.clear)
     _managed_conflict(set(body.values) | set(body.clear))
@@ -171,6 +202,14 @@ def save_settings(body: SettingsIn, request: Request) -> dict:
             reason = f"配置已保存，但重建服务失败：{type(exc).__name__}；请重启服务。"
     else:
         reason = "配置已保存；有对话或后台写入正在进行，请重启服务后完全生效。"
+        app_state = getattr(getattr(request, "app", None), "state", None)
+        if app_state is not None and getattr(app_state, "service", None) is not None:
+            try:
+                current_default = registry.get("")
+                if current_default is not app_state.service:
+                    app_state.service = current_default
+            except Exception:
+                pass
 
     if applied and not config.keys_ready():
         reason = "已保存，但主对话或 embedding 的 Key 仍不完整。"
