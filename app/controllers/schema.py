@@ -39,7 +39,7 @@ class WorldIn(BaseModel):
 
 class KernelIn(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=32)
-    core: str | None = Field(default=None, max_length=300)
+    core: str | None = Field(default=None, max_length=800)
     principles: list[str] | None = Field(default=None, max_length=5)
 
 

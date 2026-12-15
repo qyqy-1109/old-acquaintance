@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
-import { Download, Film, KeyRound, MapPin, ShieldCheck, Sparkles, Upload, Volume2 } from "lucide-react";
+import { Download, Film, KeyRound, MapPin, ShieldCheck, Sparkles, Upload, Volume2, Wand2 } from "lucide-react";
 import type { AppStateData, ClientLocation } from "@/lib/api";
+import { KERNEL_PRESETS, LIMITS } from "@/lib/labels";
 
 interface KernelViewProps {
   stateData: AppStateData | null;
@@ -143,33 +144,74 @@ export function KernelView({
               <input
                 value={name}
                 onChange={e => setName(e.target.value)}
-                maxLength={32}
+                maxLength={LIMITS.kernelName}
                 required
                 className="mt-1.5 w-full rounded-xl border border-line bg-white/80 px-3.5 py-2.5 text-sm text-ink focus:border-celadon/60"
               />
             </label>
 
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                <span className="inline-flex items-center gap-1.5">
+                  <Wand2 className="size-3.5 text-apricot-deep" />
+                  <span>一键底色预设（点选填入，可自由修改后保存）</span>
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {KERNEL_PRESETS.map(preset => {
+                  const matched = core.trim() === preset.core.trim();
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      title={preset.hint}
+                      onClick={() => {
+                        setCore(preset.core);
+                        setPrinciples(preset.principles.join("\n"));
+                      }}
+                      className={`pressable rounded-full border px-3 py-1.5 text-[11.5px] font-medium ${
+                        matched
+                          ? "border-celadon/45 bg-celadon-soft text-celadon-deep"
+                          : "border-line bg-white/75 text-muted hover:border-celadon/35 hover:text-ink"
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <label className="block text-xs text-muted">
               <span className="flex items-center justify-between gap-2">
-                <span>极简内核（底色与质感，对模型只读）</span>
-                <span className={`tabular-nums text-[11px] ${core.length >= 280 ? "text-apricot-deep" : "text-faint"}`}>
-                  {core.length} / 300
+                <span>极简内核（性格、口吻与相处质感，对模型只读）</span>
+                <span
+                  className={`tabular-nums text-[11px] ${
+                    core.length >= LIMITS.kernelCore - 60 ? "text-apricot-deep" : "text-faint"
+                  }`}
+                >
+                  {core.length} / {LIMITS.kernelCore}
                 </span>
               </span>
               <textarea
-                rows={4}
+                rows={5}
                 value={core}
                 onChange={e => setCore(e.target.value)}
-                maxLength={300}
-                className="mt-1.5 w-full resize-none rounded-xl border border-line bg-white/80 px-3.5 py-2.5 text-xs leading-6 text-ink focus:border-celadon/60"
+                maxLength={LIMITS.kernelCore}
+                placeholder="写下它和你的关系、说话习惯、小脾气或忌讳的腔调…"
+                className="mt-1.5 w-full resize-y rounded-xl border border-line bg-white/80 px-3.5 py-2.5 text-xs leading-6 text-ink focus:border-celadon/60"
               />
             </label>
 
             <label className="block text-xs text-muted">
               <span className="flex items-center justify-between gap-2">
-                <span>极少原理（每行一条，最多 5 条）</span>
-                <span className={`tabular-nums text-[11px] ${principleCount > 5 ? "font-medium text-lotus-deep" : "text-faint"}`}>
-                  {principleCount} / 5
+                <span>极少原理（每行一条，最多 {LIMITS.kernelPrinciples} 条）</span>
+                <span
+                  className={`tabular-nums text-[11px] ${
+                    principleCount > LIMITS.kernelPrinciples ? "font-medium text-lotus-deep" : "text-faint"
+                  }`}
+                >
+                  {principleCount} / {LIMITS.kernelPrinciples}
                 </span>
               </span>
               <textarea
