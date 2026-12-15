@@ -32,10 +32,40 @@ class ClockTests(unittest.TestCase):
 
 
 class LlmJsonTests(unittest.TestCase):
-    def test_parse_json_recovers_fences_and_truncated_tails(self):
+    def test_parse_json_recovers_fences_think_blocks_and_truncated_tails(self):
         self.assertEqual(llmjson.parse_json('```json\n{"a": 1}\n```'), {"a": 1})
+        self.assertEqual(
+            llmjson.parse_json('<think>先想一下 {not json}</think>\n{"facts": ["ok"]}'),
+            {"facts": ["ok"]},
+        )
         self.assertEqual(llmjson.parse_json('{"facts": ["a", "b"'), {"facts": ["a", "b"]})
         self.assertIsNone(llmjson.parse_json("not json at all"))
+
+    def test_chat_json_retries_with_folded_system_for_system_dropping_proxies(self):
+        from types import SimpleNamespace
+
+        seen_messages = []
+
+        class _FakeCompletions:
+            def create(self, **kw):
+                seen_messages.append(kw["messages"])
+                # 模拟吞掉 role=system 的代理：有 system 时返回闲聊文本，合并进 user 后返回合法 JSON
+                has_sys = any(m.get("role") == "system" for m in kw["messages"])
+                text = "这是普通评论" if has_sys else '{"facts": ["爱吃草莓"]}'
+                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text))])
+
+        fake_client = SimpleNamespace(chat=SimpleNamespace(completions=_FakeCompletions()))
+        data, err = llmjson.chat_json(
+            fake_client,
+            "fake-model",
+            [{"role": "system", "content": "只返回JSON"}, {"role": "user", "content": "对方：我爱吃草莓"}],
+            retries=1,
+        )
+        self.assertEqual(err, "")
+        self.assertEqual(data, {"facts": ["爱吃草莓"]})
+        self.assertEqual(len(seen_messages), 2)
+        self.assertTrue(all(m["role"] != "system" for m in seen_messages[1]))
+        self.assertIn("只返回JSON", seen_messages[1][0]["content"])
 
 
 class GeoAndWeatherUtilsTests(unittest.TestCase):

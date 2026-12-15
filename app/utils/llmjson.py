@@ -52,11 +52,35 @@ def _try_tail_repair(raw: str) -> dict | None:
     return None
 
 
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+
+
+def _fold_system_into_user(messages: list[dict]) -> list[dict]:
+    """把 system 消息合入首条 user 消息，兜底兼容会吞掉 role=system 的逆向/中转代理。"""
+    sys_parts = [
+        str(m.get("content") or "").strip()
+        for m in messages
+        if m.get("role") == "system" and str(m.get("content") or "").strip()
+    ]
+    if not sys_parts:
+        return [dict(m) for m in messages]
+    prefix = "\n\n".join(sys_parts)
+    rest = [dict(m) for m in messages if m.get("role") != "system"]
+    suffix = "\n\n请严格只输出上述格式的纯 JSON 对象，不要附加任何解释或评论："
+    for msg in rest:
+        if msg.get("role") == "user":
+            body = str(msg.get("content") or "").strip()
+            msg["content"] = f"{prefix}\n\n---\n{body}{suffix}" if body else f"{prefix}{suffix}"
+            return rest
+    return [{"role": "user", "content": f"{prefix}{suffix}"}] + rest
+
+
 def parse_json(text: str) -> dict | None:
-    """从模型回复里抠出第一个 JSON 对象；优先 raw_decode，缺尾巴时再尝试补尾修复。"""
+    """从模型回复里抠出第一个 JSON 对象；先剥除 <think> 块，优先 raw_decode，缺尾巴时再补尾修复。"""
     if not text:
         return None
-    stripped = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
+    cleaned_text = _THINK_BLOCK_RE.sub("", str(text))
+    stripped = re.sub(r"^```(?:json)?|```$", "", cleaned_text.strip(), flags=re.M).strip()
     first_brace = stripped.find("{")
     if first_brace < 0:
         return None
@@ -167,9 +191,15 @@ def chat_json(client, model: str, messages: list[dict], temperature: float = 0.2
     不需要深度推理，关掉之后快 5～10 倍，也不会再把 max_tokens 吃光导致空回复。
     """
     err = "未知错误"
-    for _ in range(retries + 1):
+    has_system = any(m.get("role") == "system" for m in messages)
+    for attempt in range(retries + 1):
+        req_messages = (
+            _fold_system_into_user(messages)
+            if (attempt > 0 and has_system)
+            else messages
+        )
         try:
-            resp = _create(client, model, messages, temperature, max_tokens, no_think)
+            resp = _create(client, model, req_messages, temperature, max_tokens, no_think)
         except Exception as exc:
             err = f"调用失败：{type(exc).__name__}: {exc}"
             continue
@@ -185,5 +215,6 @@ def chat_json(client, model: str, messages: list[dict], temperature: float = 0.2
         data = parse_json(text)
         if data is not None:
             return data, ""
-        err = "模型返回的不是合法 JSON"
+        preview = " ".join(str(text or "").split())[:80]
+        err = f"模型返回的不是合法 JSON（片段：{preview}）" if preview else "模型返回空正文"
     return None, err
