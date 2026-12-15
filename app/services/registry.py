@@ -20,15 +20,15 @@
 from __future__ import annotations
 
 import contextlib
-import os
 import threading
 from collections import OrderedDict
 
+from app import config
 from app.log import get
 
 log = get("registry")
 
-MAX_SERVICES = int(os.environ.get("WB_MAX_SERVICES") or 50)
+MAX_SERVICES = config.max_services()
 
 _lock = threading.RLock()
 _services: "OrderedDict[str, object]" = OrderedDict()
@@ -225,11 +225,6 @@ def reload_all() -> bool:
         _services.clear()
         _refs.clear()
     return True
-
-
-def active_refs() -> int:
-    with _lock:
-        return sum(_refs.values())
 
 
 def count() -> int:

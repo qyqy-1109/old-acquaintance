@@ -15,6 +15,29 @@ function greetingByHour(): string {
   return "夜色温柔 · 慢慢聊";
 }
 
+const SUNBEAMS = [
+  {
+    wrapperClass: "absolute -top-[22%] right-[2%] h-[148%] w-[32vw] min-w-[280px] -rotate-[28deg]",
+    background:
+      "linear-gradient(90deg, rgba(246,208,154,0) 0%, rgba(246,208,154,0.22) 26%, rgba(252,226,184,0.44) 50%, rgba(246,208,154,0.2) 74%, rgba(246,208,154,0) 100%)",
+    mask: "linear-gradient(180deg, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.52) 52%, rgba(0,0,0,0) 92%)",
+  },
+  {
+    wrapperClass: "absolute -top-[18%] right-[20%] h-[138%] w-[20vw] min-w-[180px] -rotate-[28deg]",
+    background:
+      "linear-gradient(90deg, rgba(251,226,184,0) 0%, rgba(251,226,184,0.24) 30%, rgba(251,226,184,0.42) 50%, rgba(244,199,140,0.2) 72%, rgba(246,208,154,0) 100%)",
+    mask: "linear-gradient(180deg, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.44) 55%, rgba(0,0,0,0) 90%)",
+    delay: "1.1s",
+  },
+  {
+    wrapperClass: "absolute -top-[14%] right-[-6%] h-[128%] w-[18vw] min-w-[160px] -rotate-[28deg]",
+    background:
+      "linear-gradient(90deg, rgba(235,176,106,0) 0%, rgba(235,176,106,0.18) 32%, rgba(245,204,148,0.32) 50%, rgba(235,176,106,0.15) 72%, rgba(246,208,154,0) 100%)",
+    mask: "linear-gradient(180deg, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.38) 52%, rgba(0,0,0,0) 88%)",
+    delay: "2.0s",
+  },
+];
+
 const DUST_MOTES = [
   { left: "58%", top: "24%", size: 4, dur: "5.2s", delay: "0.1s" },
   { left: "66%", top: "34%", size: 3, dur: "5.8s", delay: "0.6s" },
@@ -204,41 +227,19 @@ export const SplashWindow = memo(function SplashWindow({ kernelName = "旧识", 
           animate={{ opacity: 1 }}
           transition={{ duration: 1.15, delay: 0.38, ease: [0.22, 1, 0.36, 1] }}
         >
-          <div className="absolute -top-[22%] right-[2%] h-[148%] w-[32vw] min-w-[280px] -rotate-[28deg]">
-            <div
-              className="anim-beam h-full w-full"
-              style={{
-                background:
-                  "linear-gradient(90deg, rgba(246,208,154,0) 0%, rgba(246,208,154,0.22) 26%, rgba(252,226,184,0.44) 50%, rgba(246,208,154,0.2) 74%, rgba(246,208,154,0) 100%)",
-                maskImage: "linear-gradient(180deg, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.52) 52%, rgba(0,0,0,0) 92%)",
-                WebkitMaskImage: "linear-gradient(180deg, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.52) 52%, rgba(0,0,0,0) 92%)",
-              }}
-            />
-          </div>
-          <div className="absolute -top-[18%] right-[20%] h-[138%] w-[20vw] min-w-[180px] -rotate-[28deg]">
-            <div
-              className="anim-beam h-full w-full"
-              style={{
-                background:
-                  "linear-gradient(90deg, rgba(251,226,184,0) 0%, rgba(251,226,184,0.24) 30%, rgba(251,226,184,0.42) 50%, rgba(244,199,140,0.2) 72%, rgba(246,208,154,0) 100%)",
-                maskImage: "linear-gradient(180deg, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.44) 55%, rgba(0,0,0,0) 90%)",
-                WebkitMaskImage: "linear-gradient(180deg, rgba(0,0,0,0.9) 0%, rgba(0,0,0,0.44) 55%, rgba(0,0,0,0) 90%)",
-                animationDelay: "1.1s",
-              }}
-            />
-          </div>
-          <div className="absolute -top-[14%] right-[-6%] h-[128%] w-[18vw] min-w-[160px] -rotate-[28deg]">
-            <div
-              className="anim-beam h-full w-full"
-              style={{
-                background:
-                  "linear-gradient(90deg, rgba(235,176,106,0) 0%, rgba(235,176,106,0.18) 32%, rgba(245,204,148,0.32) 50%, rgba(235,176,106,0.15) 72%, rgba(246,208,154,0) 100%)",
-                maskImage: "linear-gradient(180deg, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.38) 52%, rgba(0,0,0,0) 88%)",
-                WebkitMaskImage: "linear-gradient(180deg, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.38) 52%, rgba(0,0,0,0) 88%)",
-                animationDelay: "2.0s",
-              }}
-            />
-          </div>
+          {SUNBEAMS.map((beam, idx) => (
+            <div key={idx} className={beam.wrapperClass}>
+              <div
+                className="anim-beam h-full w-full"
+                style={{
+                  background: beam.background,
+                  maskImage: beam.mask,
+                  WebkitMaskImage: beam.mask,
+                  animationDelay: beam.delay,
+                }}
+              />
+            </div>
+          ))}
         </motion.div>
 
         {/* 水彩青绿枝叶柔影 */}

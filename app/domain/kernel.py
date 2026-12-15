@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 
+from app.config import MAX_AVATAR_BYTES
 from app.log import get
 from app.utils.jsonfile import write_json_atomic
 
@@ -156,8 +157,8 @@ class KernelStore:
             return self.snapshot()
 
     def save_avatar(self, raw_bytes: bytes) -> None:
-        if not raw_bytes or len(raw_bytes) > 5 * 1024 * 1024:
-            raise ValueError("头像文件需小于 5MB 且不能为空")
+        if not raw_bytes or len(raw_bytes) > MAX_AVATAR_BYTES:
+            raise ValueError(f"头像文件需小于 {MAX_AVATAR_BYTES // (1024 * 1024)}MB 且不能为空")
         with self._lock:
             os.makedirs(self.data_dir, exist_ok=True)
             fd, tmp = tempfile.mkstemp(prefix=".avatar.bin.", suffix=".tmp", dir=self.data_dir)

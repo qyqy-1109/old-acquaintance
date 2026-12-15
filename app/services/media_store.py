@@ -93,7 +93,7 @@ class MediaStore:
         self.root = os.path.join(os.path.abspath(data_dir), "_tmp_media")
         self.ttl_sec = max(60, int(ttl_sec or config.MEDIA_TTL_SEC))
         self.max_bytes = max(1, int(max_mb or config.MEDIA_MAX_MB)) * 1024 * 1024
-        self.image_max_bytes = min(self.max_bytes, 10 * 1024 * 1024)
+        self.image_max_bytes = min(self.max_bytes, int(getattr(config, "MAX_IMAGE_BYTES", 10 * 1024 * 1024)))
         self.max_items = max(1, int(max_items or 20))
         self.max_total_bytes = max(self.max_bytes, int(max_total_bytes or (self.max_bytes * 4)))
         self._lock = threading.RLock()

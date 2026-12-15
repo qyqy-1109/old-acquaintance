@@ -26,9 +26,11 @@ from app.controllers.schema import ChatIn, CommandIn, KernelIn, LoopIn, MemoryIn
 from app.log import get
 from app.services import layer_health
 from app.services.chat_service import EmptyReply
+from app.utils.bubbles import MARK
 
 router = APIRouter(prefix="/api", tags=["chat"])
 log = get("chat")
+_DEFAULT_ATTACH_PROMPT = "帮我看看这个附件"
 
 
 # ==================== 健康检查与用户管理 ====================
@@ -135,7 +137,7 @@ def chat(body: ChatIn, request: Request) -> dict:
     if not body.message and not body.attachments:
         raise HTTPException(status_code=400, detail="消息内容和附件不能同时为空")
     uid = _quota_gate(request)
-    user_text = body.message or "帮我看看这个附件"
+    user_text = body.message or _DEFAULT_ATTACH_PROMPT
     loc = body.location.model_dump() if body.location else None
     sid = getattr(getattr(service, "store", None), "session", None)
     try:
@@ -185,7 +187,7 @@ def chat_stream(body: ChatIn, request: Request) -> StreamingResponse:
     if not body.message and not body.attachments:
         raise HTTPException(status_code=400, detail="消息内容和附件不能同时为空")
     uid = _quota_gate(request)
-    user_text = body.message or "帮我看看这个附件"
+    user_text = body.message or _DEFAULT_ATTACH_PROMPT
     loc = body.location.model_dump() if body.location else None
 
     t0 = time.perf_counter()
@@ -230,9 +232,15 @@ def chat_stream(body: ChatIn, request: Request) -> StreamingResponse:
                         chunks.append(text)
                         yield f"data: {json.dumps({'type': 'delta', 'text': text}, ensure_ascii=False)}\n\n"
                     elif ev_type == "status":
-                        yield f"data: {json.dumps({'type': 'status', 'label': ev.get('label', '查询中…')}, ensure_ascii=False)}\n\n"
+                        status_payload: dict[str, object] = {
+                            "type": "status",
+                            "label": ev.get("label", "查询中…"),
+                        }
+                        if ev.get("tool"):
+                            status_payload["tool"] = ev["tool"]
+                        yield f"data: {json.dumps(status_payload, ensure_ascii=False)}\n\n"
                     elif ev_type == "bubble_break":
-                        chunks.append("\n@@@\n")
+                        chunks.append(f"\n{MARK}\n")
                         yield f"data: {json.dumps({'type': 'bubble_break'}, ensure_ascii=False)}\n\n"
                     elif ev_type == "tool_trace":
                         items = ev.get("items") or []
@@ -343,7 +351,7 @@ def get_avatar(request: Request) -> Response:
 async def upload_avatar(request: Request, file: UploadFile = File(...)) -> dict:
     _same_origin(request)
     service = svc(request)
-    raw = await read_upload_limited(file, 5 * 1024 * 1024)
+    raw = await read_upload_limited(file, config.MAX_AVATAR_BYTES)
     try:
         service.kernel.save_avatar(raw)
     except ValueError as exc:
@@ -481,7 +489,6 @@ def command(body: CommandIn, request: Request) -> dict:
     normalized = " ".join(body.command.strip().lower().split())
     if normalized in ("/mem check", "/mem 对账", "/记忆 check", "/记忆 对账"):
         result["memory_issues"] = service.memory_issues
-        result["memory_check_error"] = service.memory_check_error
     return result
 
 

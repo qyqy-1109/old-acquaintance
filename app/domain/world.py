@@ -150,10 +150,6 @@ class WorldStore:
             for r in rows
         ]
 
-    @property
-    def entries(self) -> list[dict]:
-        return self.list_entries()
-
     def add(self, content: str, *, subject: str = "", aliases: list[str] | None = None,
             embed_fn: EmbedFn | None = None) -> dict:
         clean_content = " ".join(str(content or "").split()).strip()

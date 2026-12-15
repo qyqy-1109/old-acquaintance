@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import hmac
-import os
 from typing import TYPE_CHECKING
 
 from fastapi import HTTPException, Request, UploadFile
@@ -70,7 +69,7 @@ def same_origin(request: Request, detail: str = "请从本服务的页面提交�
 
 
 def admin_ok(request: Request) -> None:
-    want = os.environ.get("WB_ADMIN_TOKEN") or ""
+    want = config.admin_token()
     if want:
         got = (getattr(request, "headers", None) or {}).get("X-Admin-Token") or ""
         if not hmac.compare_digest(got, want):

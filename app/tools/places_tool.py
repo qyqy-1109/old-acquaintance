@@ -23,7 +23,7 @@ def make_places_tool() -> ToolSpec:
         if not query:
             return {"ok": False, "error": "缺少地点搜索词 query"}
         city = str(args.get("city") or "").strip()
-        radius = max(300, min(20000, _safe_int(args.get("radius_m"), 3000)))
+        radius = max(300, min(20000, _safe_int(args.get("radius_m"), places.DEFAULT_RADIUS)))
 
         # 若未指定外地城市，优先尝试周边坐标搜索
         if not city:
@@ -69,7 +69,7 @@ def make_places_tool() -> ToolSpec:
             "properties": {
                 "query": {"type": "string", "description": "要找的地点或类型，如「清淡粤菜」「24小时药店」「安静书店」"},
                 "city": {"type": "string", "description": "目标城市名；查用户附近时留空"},
-                "radius_m": {"type": "integer", "description": "周边搜索半径（米），默认 3000"},
+                "radius_m": {"type": "integer", "description": f"周边搜索半径（米），默认 {places.DEFAULT_RADIUS}"},
             },
             "required": ["query"],
         },

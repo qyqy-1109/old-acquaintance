@@ -141,7 +141,7 @@ export function ChatView({
 
   function autoResize(el: HTMLTextAreaElement) {
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 148)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
   }
 
   function submit() {

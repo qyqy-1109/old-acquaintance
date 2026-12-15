@@ -59,6 +59,9 @@ DEFAULTS: dict[str, str] = {
     "WB_VISION_BASE_URL": "",
     "WB_VISION_MODEL": "",
     "WB_TTS_ENABLED": "1",
+    "WB_TTS_WS_URL": "wss://maas.qianwenaiapi.com/api-ws/v1/inference",
+    "WB_TTS_MODEL": "qwen-audio-3.1-tts-flash",
+    "WB_TTS_VOICE": "anyuqing_v3.1",
     "WB_AMAP_CITY": "",
     "WB_GEO_LOCAL_ENABLED": "0",
 }

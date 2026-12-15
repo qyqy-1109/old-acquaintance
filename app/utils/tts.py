@@ -195,8 +195,3 @@ def speak_stream(answer: str, stats: dict | None = None) -> Iterator[bytes]:
     log.info("TTS 流式：%d 字 → %d 块 / %d 字节（首字节 %s）",
              len(p["text"]), got, st.get("bytes") or 0,
              "-" if st.get("first_byte") is None else f"{st['first_byte']:.2f}s")
-
-
-def speak(answer: str) -> bytes | None:
-    audio = b"".join(speak_stream(answer))
-    return audio or None

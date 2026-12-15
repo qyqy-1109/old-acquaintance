@@ -12,6 +12,7 @@ import {
   TestTube2,
 } from "lucide-react";
 import type { ApiClient, HealthData } from "@/lib/api";
+import { labelTestKey } from "@/lib/labels";
 
 interface AuthEntryProps {
   api: ApiClient;
@@ -20,18 +21,6 @@ interface AuthEntryProps {
   onEnterDemo: () => void;
   onReplaySplash: () => void;
   onNotify: (msg: string, tone?: "ok" | "err") => void;
-}
-
-const TEST_KEY_LABELS: Record<string, string> = {
-  chat: "主对话模型",
-  embed: "向量模型",
-  vision: "视觉模型",
-  amap: "高德服务",
-  tts: "语音朗读",
-};
-
-function labelTestKey(k: string): string {
-  return TEST_KEY_LABELS[k] || k;
 }
 
 export function AuthEntry({
@@ -45,15 +34,16 @@ export function AuthEntry({
   const needsSetupKeys = !health.keys_ready;
   const needsAccountSetup = health.account_setup_required;
 
+  const initialKeyValue = (k: string) =>
+    health.keys?.values?.[k]?.value || health.keys?.defaults?.[k] || "";
+
   const [step, setStep] = useState<"keys" | "account">(needsSetupKeys ? "keys" : "account");
   const [apiKey, setApiKey] = useState("");
-  const [baseUrl, setBaseUrl] = useState(health.keys?.defaults?.WB_BASE_URL || "https://api.xiaomimimo.com/v1");
-  const [model, setModel] = useState(health.keys?.defaults?.WB_MODEL || "mimo-v2.6-flash");
+  const [baseUrl, setBaseUrl] = useState(initialKeyValue("WB_BASE_URL"));
+  const [model, setModel] = useState(initialKeyValue("WB_MODEL"));
   const [embedKey, setEmbedKey] = useState("");
-  const [embedBaseUrl, setEmbedBaseUrl] = useState(
-    health.keys?.defaults?.WB_EMBED_BASE_URL || "https://maas.qianwenaiapi.com/compatible-mode/v1",
-  );
-  const [embedModel, setEmbedModel] = useState(health.keys?.defaults?.WB_EMBED_MODEL || "qwen3.7-text-embedding");
+  const [embedBaseUrl, setEmbedBaseUrl] = useState(initialKeyValue("WB_EMBED_BASE_URL"));
+  const [embedModel, setEmbedModel] = useState(initialKeyValue("WB_EMBED_MODEL"));
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [savingKeys, setSavingKeys] = useState(false);
@@ -233,14 +223,14 @@ export function AuthEntry({
 
               <details className="rounded-2xl border border-line/80 bg-white/45 px-3.5 py-2.5 text-xs">
                 <summary className="cursor-pointer select-none font-medium text-muted hover:text-ink">
-                  单独配置 Embedding（留空则复用主 Key）
+                  向量服务配置（支撑长期记忆与世界书语义检索）
                 </summary>
                 <div className="mt-3 space-y-2.5">
                   <input
                     type="password"
                     value={embedKey}
                     onChange={e => setEmbedKey(e.target.value)}
-                    placeholder="Embedding API Key（可选）"
+                    placeholder="必填：Embedding 向量服务 API Key"
                     className="w-full rounded-xl border border-line bg-white/85 px-3 py-2 text-xs text-ink"
                   />
                   <div className="grid grid-cols-2 gap-2">

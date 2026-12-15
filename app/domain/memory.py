@@ -331,10 +331,6 @@ class MemoryStore:
         ).fetchone()
         return int(row["cursor"]) if row else 0
 
-    def _summary_cursor(self, session_id: str) -> int:
-        with self.db.lock:
-            return self._summary_cursor_in_tx(self.db.conn, session_id)
-
     def edit_message(self, session_id: str, seq: int, content: str) -> None:
         clean = str(content or "").strip()
         if not clean:
@@ -392,38 +388,6 @@ class MemoryStore:
             )
             con.execute("UPDATE chat_sessions SET updated_at=? WHERE id=?", (time.time(), sid))
             return True
-
-    def pop_last_assistant_and_get_user(self, session_id: str | None = None) -> str:
-        """重新生成前在单事务内原子弹出最后一条 assistant 及其对应的上一条 user 消息，并返回该 user 提问。"""
-        sid = session_id or self.session
-        with self.db.tx() as con:
-            rows = con.execute(
-                "SELECT id, seq, role, content FROM messages WHERE session=? ORDER BY seq ASC",
-                (sid,),
-            ).fetchall()
-            if len(rows) < 2 or str(rows[-1]["role"]) != "assistant":
-                raise ValueError("当前会话最后一条不是助手回复。")
-            last_row = rows[-1]
-            user_row = next((r for r in reversed(rows[:-1]) if str(r["role"]) == "user"), None)
-            if user_row is None:
-                raise ValueError("找不到对应的上一条用户提问。")
-            cursor = self._summary_cursor_in_tx(con, sid)
-            if int(last_row["seq"]) < cursor or int(user_row["seq"]) < cursor:
-                raise ValueError("该消息已归入更早摘要，不能重新生成。")
-            user_msg = str(user_row["content"])
-            con.execute(
-                "DELETE FROM messages WHERE id IN (?, ?)",
-                (int(last_row["id"]), int(user_row["id"])),
-            )
-            rem = con.execute(
-                "SELECT id FROM messages WHERE session=? ORDER BY seq ASC", (sid,)
-            ).fetchall()
-            for idx, r in enumerate(rem):
-                con.execute("UPDATE messages SET seq=? WHERE id=?", (-(idx + 1), int(r["id"])))
-            for idx, r in enumerate(rem):
-                con.execute("UPDATE messages SET seq=? WHERE id=?", (idx, int(r["id"])))
-            con.execute("UPDATE chat_sessions SET updated_at=? WHERE id=?", (time.time(), sid))
-            return user_msg
 
     def clear_session(self, session_id: str | None = None) -> None:
         sid = session_id or self.session

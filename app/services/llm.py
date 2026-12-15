@@ -305,9 +305,15 @@ class LLMRuntime:
             if not calls or registry is None or tool_ctx is None:
                 return
 
-            # 给前端一个克制的自然状态词，不露函数名
-            first_label = registry.status_label_for(calls[0]["name"])
-            yield {"type": "status", "label": first_label, "tools": [c["name"] for c in calls]}
+            # 给前端一个克制的自然状态词，并附带工具名供图标精准匹配
+            first_call_name = calls[0]["name"]
+            first_label = registry.status_label_for(first_call_name)
+            yield {
+                "type": "status",
+                "label": first_label,
+                "tool": first_call_name,
+                "tools": [c["name"] for c in calls],
+            }
 
             results = registry.execute_batch(calls, tool_ctx)
             trace = [

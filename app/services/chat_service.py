@@ -37,6 +37,7 @@ from app.tools.memory_tool import make_memory_tool
 from app.tools.places_tool import make_places_tool
 from app.tools.weather_tool import make_weather_tool
 from app.utils import bubbles, tts
+from app.utils.bubbles import MARK
 
 log = get("chat_service")
 
@@ -87,7 +88,6 @@ class ChatService:
         )
         self.tools = self._build_tools()
         self.memory_issues: list[dict] = self.store.audit()
-        self.memory_check_error: str = ""
         self._turn_lock = threading.Lock()
         self._last_turn_snapshot: dict[str, Any] = {}
         self.layer_snapshot()
@@ -201,7 +201,7 @@ class ChatService:
             if ev_type == "delta":
                 chunks.append(str(ev.get("text") or ""))
             elif ev_type == "bubble_break":
-                chunks.append("\n@@@\n")
+                chunks.append(f"\n{MARK}\n")
             elif ev_type == "tool_trace":
                 tool_trace.extend(ev.get("items") or [])
         raw = "".join(chunks)
@@ -236,7 +236,7 @@ class ChatService:
             messages, multi_message=multi_message, client_location=client_location,
         )
         if run_background:
-            note = self.finish_turn(user_message, clean, attachments=attachments, session_id=sid)
+            note = self.finish_turn(user_message, clean, session_id=sid)
         else:
             clean = self.commit_delivered_turn(user_message, clean, session_id=sid)
             note = "对话已保存，记忆在后台整理"
@@ -309,7 +309,6 @@ class ChatService:
         user_message: str,
         raw_reply: str,
         *,
-        attachments: list[str] | None = None,
         session_id: str | None = None,
     ) -> str:
         sid = session_id or self.store.session
@@ -429,7 +428,6 @@ class ChatService:
         if head in ("/mem", "/记忆"):
             if arg.lower() in ("check", "对账"):
                 self.memory_issues = self.store.audit()
-                self.memory_check_error = ""
                 if not self.memory_issues:
                     return "记忆体检通过：未发现异常。"
                 return "\n".join(f"- [{i['level']}] {i['message']}" for i in self.memory_issues)

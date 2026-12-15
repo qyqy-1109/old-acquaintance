@@ -19,9 +19,10 @@ from app.log import get
 
 log = get("weather")
 
-_WEATHER_URL = "https://restapi.amap.com/v3/weather/weatherInfo"
-_DISTRICT_URL = "https://restapi.amap.com/v3/config/district"
-_REGEO_URL = "https://restapi.amap.com/v3/geocode/regeo"
+AMAP_BASE = "https://restapi.amap.com/v3"
+_WEATHER_URL = f"{AMAP_BASE}/weather/weatherInfo"
+_DISTRICT_URL = f"{AMAP_BASE}/config/district"
+_REGEO_URL = f"{AMAP_BASE}/geocode/regeo"
 _SECRET_KEY_RE = re.compile(r"(key=)[^&\s]+", re.I)
 
 _GCJ_A = 6378245.0

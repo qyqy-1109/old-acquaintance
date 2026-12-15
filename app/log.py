@@ -48,7 +48,7 @@ def infer_source(argv: list[str] | None = None) -> str:
     joined = " ".join(argv if argv is not None else sys.argv).replace("\\", "/").lower()
     if "_tmptest" in joined or "/snapshot" in joined:
         return "snapshot"
-    if "benchmark/" in joined or "run_bench" in joined or "run_persona" in joined:
+    if "run_bench" in joined:
         return "bench"
     if "tests/" in joined or "unittest" in joined or "pytest" in joined:
         return "test"
@@ -74,11 +74,6 @@ def log_path_for(source: str | None = None, instance: str | None = None,
     if instance:
         base = os.path.join(base, instance)
     return os.path.join(base, "app.log")
-
-
-def context() -> dict[str, str]:
-    return {"source": source_name(), "instance": instance_name() or "-",
-            "file": log_path_for()}
 
 
 class _ContextFilter(logging.Filter):

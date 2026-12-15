@@ -156,7 +156,7 @@ def _extract_video_frames(path: str, *, max_frames: int) -> tuple[list[str], flo
     if duration is not None and duration > config.VIDEO_MAX_DURATION_SEC:
         return [], duration, f"视频时长 {duration:.0f}s 超过上限（{config.VIDEO_MAX_DURATION_SEC}s）"
 
-    count = max(1, min(int(max_frames or 6), 8))
+    count = max(1, min(int(max_frames or 6), 12))
     fps_expr = f"{count / max(duration, 2.0):.4f}" if duration else "0.5"
 
     with tempfile.TemporaryDirectory(prefix="oa_frames_") as tmpdir:

@@ -42,7 +42,7 @@ class SettingsStoreTests(unittest.TestCase):
 
 
 class MessageStoreTests(unittest.TestCase):
-    def test_session_message_edit_delete_and_pop(self):
+    def test_session_message_edit_replace_and_delete(self):
         with tempfile.TemporaryDirectory() as d:
             db = Database(os.path.join(d, "memory_v2.db"))
             store = MemoryStore(db)
@@ -57,15 +57,11 @@ class MessageStoreTests(unittest.TestCase):
                 self.assertFalse(store.replace_last_assistant(99, "错序号", session_id="default"))
                 self.assertTrue(store.replace_last_assistant(1, "原子替换后的回复", session_id="default"))
                 self.assertEqual(store.session_messages("default")[1]["content"], "原子替换后的回复")
-                user_msg = store.pop_last_assistant_and_get_user("default")
-                self.assertEqual(user_msg, "你好")
-                self.assertEqual(store.session_messages("default"), [])
-                store.append_turn("第二句", "第二句回复")
                 store.delete_message("default", 0)
                 rem = store.session_messages("default")
                 self.assertEqual(len(rem), 1)
                 self.assertEqual(rem[0]["seq"], 0)
-                self.assertEqual(rem[0]["content"], "第二句回复")
+                self.assertEqual(rem[0]["content"], "原子替换后的回复")
             finally:
                 db.close()
 

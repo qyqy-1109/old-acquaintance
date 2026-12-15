@@ -14,15 +14,17 @@
 from __future__ import annotations
 
 import datetime as dt
-import os
 import threading
 
+from app import config
 from app.log import get
 
 log = get("quota")
 
 # 每用户每天允许的**轮数**（一轮 ≈ 1~3 次后台调用）。0 = 不限。
-DAILY_TURNS = int(os.environ.get("WB_DAILY_TURNS") or 300)
+_DEFAULT_DAILY_TURNS = config.daily_turns()
+DAILY_TURNS = _DEFAULT_DAILY_TURNS
+_QUOTA_EXCEEDED_MSG = "今天的对话轮数已达上限（{limit} 轮），请明天再试，或调大 WB_DAILY_TURNS。"
 
 _lock = threading.Lock()
 _used: dict[str, tuple[str, int]] = {}          # uid -> (日期, 已用轮数)
@@ -36,9 +38,14 @@ def _key(uid: str) -> str:
     return (uid or "").strip() or "（默认）"
 
 
+def _daily_limit() -> int:
+    return DAILY_TURNS if DAILY_TURNS != _DEFAULT_DAILY_TURNS else config.daily_turns()
+
+
 def check(uid: str = "") -> tuple[bool, str]:
     """能不能再来一轮。返回 (是否放行, 拒绝理由)。"""
-    if DAILY_TURNS <= 0:
+    limit = _daily_limit()
+    if limit <= 0:
         return True, ""
     key = _key(uid)
     today = _today()
@@ -46,15 +53,15 @@ def check(uid: str = "") -> tuple[bool, str]:
         day, n = _used.get(key, (today, 0))
         if day != today:                        # 跨天自动重置
             n = 0
-    if n >= DAILY_TURNS:
-        return False, (f"今天的额度用完了（{n}/{DAILY_TURNS} 轮）。额度每天零点恢复——"
-                       f"明天再来找我聊呀，我在的。")
+    if n >= limit:
+        return False, _QUOTA_EXCEEDED_MSG.format(limit=limit)
     return True, ""
 
 
 def try_reserve(uid: str = "", n: int = 1) -> tuple[bool, str]:
     """原子检查并预扣配额，防止并发请求穿透每日上限。返回 (是否放行, 拒绝理由)。"""
-    if DAILY_TURNS <= 0 or n <= 0:
+    limit = _daily_limit()
+    if limit <= 0 or n <= 0:
         return True, ""
     key = _key(uid)
     today = _today()
@@ -62,9 +69,8 @@ def try_reserve(uid: str = "", n: int = 1) -> tuple[bool, str]:
         day, cur = _used.get(key, (today, 0))
         if day != today:
             cur = 0
-        if cur + n > DAILY_TURNS:
-            return False, (f"今天的额度用完了（{cur}/{DAILY_TURNS} 轮）。额度每天零点恢复——"
-                           f"明天再来找我聊呀，我在的。")
+        if cur + n > limit:
+            return False, _QUOTA_EXCEEDED_MSG.format(limit=limit)
         _used[key] = (today, cur + n)
         return True, ""
 
@@ -102,12 +108,3 @@ def used(uid: str = "") -> int:
     with _lock:
         day, n = _used.get(key, (_today(), 0))
         return n if day == _today() else 0
-
-
-def reset(uid: str = "", limit: int | None = None) -> None:
-    """清空某用户的用量（测试与排障用）；传 limit 会临时改总上限。"""
-    global DAILY_TURNS
-    with _lock:
-        _used.pop(_key(uid), None)
-        if limit is not None:
-            DAILY_TURNS = int(limit)

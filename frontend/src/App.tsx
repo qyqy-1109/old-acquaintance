@@ -11,8 +11,9 @@ import {
   type MemoryItem,
 } from "@/lib/api";
 import { readEvents } from "@/lib/sse";
-import { BubbleSplitter } from "@/lib/bubbles";
+import { BubbleSplitter, MARK } from "@/lib/bubbles";
 import { AudioPlayer } from "@/lib/audio";
+import { LIMITS } from "@/lib/labels";
 import { SplashWindow } from "@/components/SplashWindow";
 import { DynamicIsland, type IslandStatus } from "@/components/DynamicIsland";
 import { FloatingNav, type ViewId } from "@/components/FloatingNav";
@@ -31,7 +32,7 @@ import {
 
 function splitStoredText(text: string): string[] {
   const parts = String(text || "")
-    .split(/\s*@@@\s*/)
+    .split(MARK)
     .map(s => s.trim())
     .filter(Boolean);
   return parts.length ? parts : [String(text || "")];
@@ -47,8 +48,8 @@ function toDisplayMessages(raw: ChatMessage[]): DisplayMessage[] {
 }
 
 const DEMO_STATE: AppStateData = {
-  model: "mimo-v2.6-flash",
-  vision_model: "qwen-vl-max",
+  model: "演示对话模型",
+  vision_model: "演示视觉模型",
   kernel: {
     name: "旧识",
     core: "温和、清醒、不装熟、不演剧本。记得你提过的小事，但也允许大片安静的留白；开心时接住你的光，累的时候不急着给人生建议。",
@@ -102,10 +103,10 @@ const DEMO_STATE: AppStateData = {
   },
   memory_issues: [],
   layers: {
-    storage: { status: "ok", detail: "SQLite V2 正常" },
-    memory: { status: "ok", detail: "5 条记忆 · 0 缺向量" },
-    vision: { status: "ok", detail: "qwen-vl-max 就绪" },
-    sensory: { status: "ok", detail: "高德 / 位置按需待命" },
+    memory_write: { status: "ok", detail: "SQLite V2 · 5 条记忆" },
+    summary: { status: "ok", detail: "会话摘要就绪" },
+    recall: { status: "ok", detail: "语义检索 · 0 缺向量" },
+    tools: { status: "ok", detail: "视觉 / 天气 / 位置待命" },
   },
   sessions: {
     current: "demo",
@@ -248,8 +249,7 @@ export function App() {
 
   const loadAvatar = useCallback(async () => {
     try {
-      const res = await api.request("/api/kernel/avatar", { suppressAuth: true });
-      const blob = await res.blob();
+      const blob = await api.avatar();
       if (avatarUrlRef.current) URL.revokeObjectURL(avatarUrlRef.current);
       const url = URL.createObjectURL(blob);
       avatarUrlRef.current = url;
@@ -418,23 +418,25 @@ export function App() {
 
   async function handleUploadFile(file: File) {
     if (demo) return;
+    const uploadTool = file.type.startsWith("video/") ? "watch_video" : "view_image";
     flashIsland({
       mode: "working",
       label: file.type.startsWith("video/") ? "上传短视频中…" : "上传图片中…",
-      tool: file.type.startsWith("video/") ? "watch_video" : "view_image",
+      tool: uploadTool,
     });
     try {
       const res = await api.uploadMedia(file);
       const previewUrl = file.type.startsWith("image/") ? URL.createObjectURL(file) : undefined;
       trackPreviewUrl(previewUrl);
+      const keepCount = Math.max(0, LIMITS.maxAttachments - 1);
       setAttachments(prev => {
-        const evicted = prev.length >= 4 ? prev.slice(0, prev.length - 3) : [];
+        const evicted = prev.length >= LIMITS.maxAttachments ? prev.slice(0, prev.length - keepCount) : [];
         for (const item of evicted) {
           revokePreviewUrl(item.previewUrl);
         }
-        return [...prev.slice(-3), { ...res.item, previewUrl }];
+        return [...(keepCount > 0 ? prev.slice(-keepCount) : []), { ...res.item, previewUrl }];
       });
-      flashIsland({ mode: "done", label: `已附加 ${file.name}`, tool: "watch_video" }, 2000);
+      flashIsland({ mode: "done", label: `已附加 ${file.name}`, tool: uploadTool }, 2000);
     } catch (err) {
       flashIsland({ mode: "error", label: "附件上传失败" }, 2200);
       notify(err instanceof Error ? err.message : "上传失败", "err");
@@ -506,16 +508,14 @@ export function App() {
     });
 
     try {
-      const res = await api.request("/api/chat/stream", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      const res = await api.chatStream(
+        {
           message: trimmed,
           attachments: currentAttachments.map(a => a.id),
           location: clientLocation || undefined,
-        }),
-        signal: ac.signal,
-      });
+        },
+        ac.signal,
+      );
 
       await readEvents(
         res,
@@ -527,15 +527,18 @@ export function App() {
             flashIsland({ mode: "working", label: "翻到了相关旧事…", tool: "world" });
           } else if (ev.type === "status") {
             const label = ev.label || "查询中…";
-            const toolHint = label.includes("天气")
-              ? "get_weather"
-              : label.includes("视频")
-              ? "watch_video"
-              : label.includes("图")
-              ? "view_image"
-              : label.includes("地点") || label.includes("位置")
-              ? "search_places"
-              : "recall_memory";
+            const explicitTool = (ev as typeof ev & { tool?: string }).tool;
+            const toolHint =
+              explicitTool ||
+              (label.includes("天气")
+                ? "get_weather"
+                : label.includes("视频")
+                ? "watch_video"
+                : label.includes("图")
+                ? "view_image"
+                : label.includes("地点") || label.includes("位置")
+                ? "search_places"
+                : "recall_memory");
             flashIsland({ mode: "working", label, tool: toolHint });
             setMessages(prev =>
               prev.map(m => (m.id === botId && !m.bubbles[0] ? { ...m, pendingLabel: label } : m)),
@@ -682,8 +685,7 @@ export function App() {
       return;
     }
     try {
-      const res = await api.request("/api/export");
-      const blob = await res.blob();
+      const blob = await api.exportZip();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -787,6 +789,7 @@ export function App() {
             worldCount={stateData?.world.length || 0}
             hasIssues={Boolean(stateData?.memory_issues.length)}
             userLabel={userLabel}
+            demo={demo}
             onSelect={next => {
               setView(next);
               if (next === "memory" && !demo) void loadMemories(memFilterRef.current);

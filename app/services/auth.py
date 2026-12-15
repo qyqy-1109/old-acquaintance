@@ -312,11 +312,6 @@ def required() -> bool:
     return result
 
 
-def has_tokens() -> bool:
-    with closing(_connect()) as con:
-        return con.execute("SELECT 1 FROM tokens LIMIT 1").fetchone() is not None
-
-
 def storage_uid(uid: str) -> str:
     if not uid:
         return ""

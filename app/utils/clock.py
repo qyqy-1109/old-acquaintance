@@ -39,25 +39,9 @@ _REL_WORDS = (
     ("前天", -2),
 )
 
-# 「像约定/计划」的线索词。用于 describe_when：约定过了期要单独说白，
-# 而历史事件（「上周去了医院」）只要时距就够，不用额外提醒。
-PLAN_HINT = re.compile(r"约定|约好|说好|答应|计划|准备去|要去|一起去|见面|碰头")
-
-# 「尚未兑现的承诺」线索词：比 PLAN_HINT 更窄——只认承诺/计划语义，
-# **不认中性的「见面/碰头」**。真实数据里踩过：「助手在…广场见面时带了小饼干」
-# 是已发生的事，用 PLAN_HINT 判会被当成"过期约定"挡掉，那等于抹掉一段共同经历。
-PLAN_COMMIT = re.compile(r"约定|约好|说好|答应|计划|准备去|要去|一起去")
-
-# ===== 时刻级解析（2026-09-23 升级）=====
-# 一天里被咬了三次才升上来的：过期货标注、开场白晚上演早上的戏、
-# 「九点半」被锚到错误的日期（写入时就在未来）。都源于只解析到日期级。
-#
-# 完成时句式。写入哨兵（fix_impossible_time）用：完成时 + 今天的未来时刻
-# = 日期锚不可能（踩过：19:50 写入「晚上九点半也没有再疼」，九点半当时还没到；
-# 提炼器的措辞会变——「已经」「已完全」「没有再」「病好了」都出现过，白名单要跟着喂）。
+# ===== 时刻级解析 =====
+# 完成时句式。写入哨兵（fix_impossible_time）用：完成时 + 今天的未来时刻 = 日期锚不可能。
 _PAST_TENSE = re.compile(r"已经|没有再|不再|好了|结束了|完成了|解决了|已(?![知而])")
-# 公开别名：memory 层判断"这是不是已经发生过的事"时要用（过期约定 ≠ 已完成的事）。
-PAST_TENSE = _PAST_TENSE
 
 # 时刻：时段词可选、支持阿拉伯和中文数字、分钟支持「半」。
 # 要同时吃下「晚上九点半」「晚九点半」「晚上 9 点 30 分」「21:30」「早上 10 点」。
@@ -262,47 +246,3 @@ def find_date(text: str, now: dt.datetime | None = None) -> dt.date | None:
         if d >= now.date() - dt.timedelta(days=MAX_DAYS):
             return d
     return None
-
-
-def describe_when(text: str, now: dt.datetime | None = None) -> str:
-    """给带日期的记忆条目补一个时距，省得模型自己算错。
-
-    例：「用户 9 月 23 日上午要去医院复查」→ 末尾补上「（还有 1 天）」
-    认不出日期就原样返回，不做任何改动。
-    """
-    now = now or dt.datetime.now()
-    d = find_date(text, now)
-    if d is None:
-        return text
-    days = (d - now.date()).days
-    if abs(days) > MAX_DAYS:
-        return text
-    if days == 0:
-        rel = "就是今天"
-    elif days == 1:
-        rel = "明天"
-    elif days == 2:
-        rel = "后天"
-    elif days > 0:
-        rel = f"还有 {days} 天"
-    elif days == -1:
-        rel = "昨天"
-    else:
-        rel = f"已经过去 {-days} 天"
-    # 过期约定要单独说白。光写「已经过去 3 天」对模型是**时距**信息，它仍可能
-    # 把这条当「还没发生」讲出来（「我们约好明天去广场」）。约定类条目一旦过期，
-    # 补一句明确的判断，比让它自己从时距推结论可靠。
-    # 只对「像约定/计划」的条目加，避免给历史事件（「上周去了医院」）加没必要的噪音。
-    if days < 0 and PLAN_HINT.search(text):
-        rel += "，这个约定已经过期了，不要再说成还没发生"
-    elif days == 0:
-        # 时刻级判断（今天）：只到日期级时，「早上 10 点的约」晚上还被当成没发生，
-        # 开场白就在晚上 8 点催早上的约（踩过）。
-        ddt = find_datetime(text, now)
-        if ddt is not None and ddt.date() == d:
-            if ddt <= now and PLAN_HINT.search(text):
-                rel = (f"就是今天，但约定时刻（{ddt.hour} 点）已经过了，"
-                       "不要再说成还没发生，更不要发出邀约")
-            elif ddt > now:
-                rel += f"（约定时刻 {ddt.hour}:{ddt.minute:02d}，还没到）"
-    return f"{text}（{rel}）"

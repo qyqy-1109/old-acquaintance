@@ -14,12 +14,12 @@ import urllib.request
 from collections import OrderedDict
 
 from app.log import get
-from app.utils.weather import _scrub_secret, wgs84_to_gcj02
+from app.utils.weather import AMAP_BASE, _scrub_secret, wgs84_to_gcj02
 
 log = get("places")
 
-_AROUND_URL = "https://restapi.amap.com/v3/place/around"
-_TEXT_URL = "https://restapi.amap.com/v3/place/text"
+_AROUND_URL = f"{AMAP_BASE}/place/around"
+_TEXT_URL = f"{AMAP_BASE}/place/text"
 MAX_RESULTS = 6
 _FETCH_OFFSET = 20
 DEFAULT_RADIUS = 3000

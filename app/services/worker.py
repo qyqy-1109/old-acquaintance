@@ -21,17 +21,17 @@
 
 from __future__ import annotations
 
-import os
 import queue
 import threading
 import time
 import zlib
 
+from app import config
 from app.log import get
 
 log = get("worker")
 
-WORKERS = int(os.environ.get("WB_WORKERS") or 2)
+WORKERS = config.workers()
 
 _lock = threading.Lock()
 _queues: list[queue.Queue] = []
@@ -121,7 +121,3 @@ def pending(user_id: str = "") -> int:
         shard_uid = auth.storage_uid(user_id.strip())
         return _queues[_shard(shard_uid)].unfinished_tasks
     return sum(q.unfinished_tasks for q in _queues)
-
-
-def queued(user_id: str) -> bool:
-    return pending(user_id) > 0

@@ -299,10 +299,31 @@ export class ApiClient {
   updateKernel(payload: { name?: string; core?: string; principles?: string[] }) {
     return this.json<KernelSnapshot>("/api/kernel", { method: "PUT", body: payload });
   }
+  async avatar(): Promise<Blob> {
+    const res = await this.request("/api/kernel/avatar", { suppressAuth: true });
+    return res.blob();
+  }
   uploadAvatar(file: File) {
     const fd = new FormData();
     fd.append("file", file);
     return this.json<{ ok: boolean; has_avatar: boolean }>("/api/kernel/avatar", { method: "POST", body: fd });
+  }
+
+  chatStream(
+    payload: { message: string; attachments?: string[]; location?: ClientLocation },
+    signal?: AbortSignal,
+  ): Promise<Response> {
+    return this.request("/api/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal,
+    });
+  }
+
+  async exportZip(): Promise<Blob> {
+    const res = await this.request("/api/export");
+    return res.blob();
   }
 
   uploadMedia(file: File) {
@@ -330,7 +351,6 @@ export class ApiClient {
   }
   worldDelete(id: number) { return this.json(`/api/world/${id}`, { method: "DELETE" }); }
 
-  sessions() { return this.json<{ current: string; items: SessionItem[] }>("/api/sessions"); }
   createSession(title = "") { return this.json<{ current: string; items: SessionItem[] }>("/api/sessions", { method: "POST", body: { title } }); }
   selectSession(id: string) { return this.json<{ current: string; items: SessionItem[]; messages: ChatMessage[] }>(`/api/sessions/${encodeURIComponent(id)}/select`, { method: "POST", body: {} }); }
   deleteSession(id: string) { return this.json<{ current: string; items: SessionItem[]; messages: ChatMessage[] }>(`/api/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }); }

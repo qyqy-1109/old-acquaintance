@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import type { ApiClient, SessionItem, SettingsStatus } from "@/lib/api";
+import { labelTestKey } from "@/lib/labels";
 
 interface ModalShellProps {
   open: boolean;
@@ -27,7 +28,7 @@ interface ModalShellProps {
   children: React.ReactNode;
 }
 
-export function ModalShell({
+function ModalShell({
   open,
   title,
   subtitle,
@@ -111,18 +112,6 @@ interface SettingsModalProps {
   onNotify: (msg: string, tone?: "ok" | "err") => void;
 }
 
-const TEST_KEY_LABELS: Record<string, string> = {
-  chat: "主对话模型",
-  embed: "向量模型",
-  vision: "视觉模型",
-  amap: "高德服务",
-  tts: "语音朗读",
-};
-
-function labelTestKey(k: string): string {
-  return TEST_KEY_LABELS[k] || k;
-}
-
 const SETTING_FIELDS: Array<{
   section: string;
   accent: string;
@@ -135,10 +124,10 @@ const SETTING_FIELDS: Array<{
     Icon: KeyRound,
     items: [
       { key: "WB_API_KEY", label: "主模型 API Key", secret: true, placeholder: "sk-..." },
-      { key: "WB_BASE_URL", label: "主模型 Base URL", placeholder: "https://api.xiaomimimo.com/v1" },
-      { key: "WB_MODEL", label: "主对话模型名", placeholder: "mimo-v2.6-flash" },
+      { key: "WB_BASE_URL", label: "主模型 Base URL" },
+      { key: "WB_MODEL", label: "主对话模型名" },
       { key: "WB_EXTRACT_MODEL", label: "后台记忆提炼模型", placeholder: "留空同主模型" },
-      { key: "WB_EMBED_API_KEY", label: "Embedding API Key（可选）", secret: true, placeholder: "留空复用主 Key" },
+      { key: "WB_EMBED_API_KEY", label: "Embedding API Key", secret: true, placeholder: "必填：Embedding 向量服务 API Key" },
       { key: "WB_EMBED_BASE_URL", label: "Embedding Base URL" },
       { key: "WB_EMBED_MODEL", label: "Embedding 模型名" },
     ],
@@ -167,7 +156,7 @@ const SETTING_FIELDS: Array<{
     accent: "text-lotus-deep",
     Icon: Volume2,
     items: [
-      { key: "WB_TTS_API_KEY", label: "TTS API Key", secret: true, placeholder: "Fish Audio / 兼容语音 Key" },
+      { key: "WB_TTS_API_KEY", label: "TTS API Key", secret: true, placeholder: "DashScope / Qwen Audio 语音 Key（留空复用 Embedding Key）" },
       { key: "WB_TTS_ENABLED", label: "启用流式语音朗读", toggle: true },
     ],
   },
@@ -257,10 +246,6 @@ export function SettingsModal({
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    if (demo) {
-      onNotify("演示模式下不会写入真实配置", "err");
-      return;
-    }
     setSaving(true);
     try {
       const { values, clear } = collectUpdates();

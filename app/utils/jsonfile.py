@@ -58,18 +58,3 @@ def write_json_atomic(path: str, data, mode: int | None = None, *, indent: int =
         except OSError:
             pass
         raise
-
-
-def read_json(path: str, default=None):
-    """读 JSON；读不到就返回 default，坏了则记 ERROR 后返回 default（失败要可见）。"""
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except FileNotFoundError:
-        return default
-    except Exception as exc:
-        # 延迟导入：本模块被 config/settings_store 在启动期导入，
-        # 顶层拉 app.log 会形成 log → config → settings_store → jsonfile → log 的循环。
-        from app.log import get
-        get("jsonfile").error("读取失败（用默认值）：%s: %s", type(exc).__name__, exc)
-        return default

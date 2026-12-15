@@ -9,6 +9,7 @@ interface FloatingNavProps {
   worldCount: number;
   hasIssues: boolean;
   userLabel: string;
+  demo?: boolean;
   onSelect: (view: ViewId) => void;
   onLogout: () => void;
 }
@@ -26,9 +27,11 @@ export function FloatingNav({
   worldCount,
   hasIssues,
   userLabel,
+  demo = false,
   onSelect,
   onLogout,
 }: FloatingNavProps) {
+  const logoutLabel = demo ? "退出演示" : "退出登录";
   return (
     <>
       {/* 桌面端：左侧悬浮液态玻璃竖向胶囊（方案 E 标志性悬浮骨架） */}
@@ -52,7 +55,7 @@ export function FloatingNav({
                 aria-current={isActive ? "page" : undefined}
                 title={label}
                 onClick={() => onSelect(id)}
-                className={`pressable group relative flex size-11 items-center justify-center rounded-2xl ${
+                className={`pressable relative flex size-11 items-center justify-center rounded-2xl ${
                   isActive ? "text-celadon-deep" : "text-muted hover:text-ink"
                 }`}
               >
@@ -93,8 +96,8 @@ export function FloatingNav({
           <button
             type="button"
             onClick={onLogout}
-            title="退出登录"
-            aria-label="退出登录"
+            title={logoutLabel}
+            aria-label={logoutLabel}
             className="pressable flex size-9 items-center justify-center rounded-xl text-faint hover:bg-lotus-soft/70 hover:text-lotus-deep"
           >
             <LogOut className="size-4" />

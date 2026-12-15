@@ -28,8 +28,6 @@ JsonCallFn = Callable[[list[dict]], tuple[dict | None, str]]
 TextCallFn = Callable[[list[dict]], str]
 EmbedFn = Callable[[list[str]], list[list[float]] | None]
 
-EXPLICIT_MARKERS = ("记住", "记一下", "记下来", "帮我记", "务必记住", "千万别忘")
-
 _CASUAL_FORGET_RE = re.compile(
     r"记不住|记不清|记不得|"
     r"(?:别忘了?|不要忘了?)(?:带伞|喝水|吃饭|睡觉|休息|保暖|穿衣|早点睡|照顾自己|开心|添衣)"
@@ -111,8 +109,8 @@ class MemoryExtractor:
         explicit_hit, explicit_body = _match_explicit_command(user_text)
 
         # 2. 调提炼模型
-        active_loops = self.loops.list_active(limit=8, now=cur_ts)
-        constraints = self.store.constraints(limit=10)
+        active_loops = self.loops.list_active(limit=self.loops.max_active, now=cur_ts)
+        constraints = self.store.constraints(limit=self.store.max_constraints)
         ctx_parts = [f"当前时间：{clock.now_text(cur)}"]
         if constraints:
             ctx_parts.append("已有硬约束：" + "；".join(c["text"] for c in constraints))

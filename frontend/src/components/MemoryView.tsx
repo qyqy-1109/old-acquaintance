@@ -2,6 +2,7 @@ import { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Clock3, HeartPulse, Plus, ShieldAlert, Sparkles, Trash2 } from "lucide-react";
 import type { AppStateData, MemoryItem } from "@/lib/api";
+import { LAYER_LABELS, LIMITS } from "@/lib/labels";
 
 interface MemoryViewProps {
   stateData: AppStateData | null;
@@ -14,17 +15,6 @@ interface MemoryViewProps {
   onDeleteMemory: (id: number) => Promise<void>;
   onAudit: () => Promise<void>;
 }
-
-const LAYER_LABELS: Record<string, string> = {
-  storage: "存储层",
-  memory: "记忆库",
-  memory_write: "记忆写入",
-  summary: "对话摘要",
-  recall: "按需召回",
-  tools: "感官工具",
-  vision: "视觉解析",
-  sensory: "环境感官",
-};
 
 export function MemoryView({
   stateData,
@@ -175,7 +165,7 @@ export function MemoryView({
                 value={topic}
                 disabled={creatingLoop}
                 onChange={e => setTopic(e.target.value)}
-                maxLength={40}
+                maxLength={LIMITS.loopTopic}
                 placeholder="新挂起话头（如：周五医院体检）"
                 className="w-full rounded-xl border border-line bg-white/75 px-3.5 py-2 text-xs text-ink focus:border-celadon/50 disabled:opacity-60"
               />
@@ -184,7 +174,7 @@ export function MemoryView({
                   value={summary}
                   disabled={creatingLoop}
                   onChange={e => setSummary(e.target.value)}
-                  maxLength={160}
+                  maxLength={LIMITS.loopSummary}
                   placeholder="一句简述（可选）"
                   className="min-w-0 flex-1 rounded-xl border border-line bg-white/75 px-3.5 py-2 text-xs text-ink focus:border-celadon/50 disabled:opacity-60"
                 />
@@ -293,7 +283,7 @@ export function MemoryView({
                 value={memText}
                 disabled={addingMem}
                 onChange={e => setMemText(e.target.value)}
-                maxLength={240}
+                maxLength={LIMITS.memoryText}
                 placeholder="手动记一条事实或硬底线…"
                 className="min-w-0 flex-1 rounded-xl border border-line bg-white/75 px-3.5 py-2 text-xs text-ink focus:border-celadon/50 disabled:opacity-60"
               />

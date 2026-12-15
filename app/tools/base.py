@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable
 
 from app.log import get
@@ -37,7 +37,6 @@ class ToolContext:
     media_store: Any = None
     vision_call: Callable[[list[dict]], str] | None = None
     embed_fn: Callable[[list[str]], list[list[float]] | None] | None = None
-    extra: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -81,9 +80,6 @@ class ToolRegistry:
 
     def names(self) -> list[str]:
         return list(self._tools.keys())
-
-    def get(self, name: str) -> ToolSpec | None:
-        return self._tools.get(name)
 
     def schemas(self) -> list[dict[str, Any]]:
         return [spec.openai_schema() for spec in self._tools.values()]

@@ -16,7 +16,6 @@ from __future__ import annotations
 import os
 import sqlite3
 import threading
-import time
 from contextlib import contextmanager
 
 import numpy as np
@@ -184,14 +183,6 @@ class Database:
             row = self.conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
             return str(row["value"]) if row else default
 
-    def set_meta(self, key: str, value: str) -> None:
-        with self.tx() as con:
-            con.execute(
-                "INSERT INTO meta(key, value) VALUES(?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                (key, str(value)),
-            )
-
     def backup_to(self, dest_path: str) -> None:
         with self.lock:
             dest = sqlite3.connect(dest_path)
@@ -206,7 +197,3 @@ class Database:
                 self.conn.close()
             except Exception:
                 pass
-
-
-def now_ts() -> float:
-    return time.time()

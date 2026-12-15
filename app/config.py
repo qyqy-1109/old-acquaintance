@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import math
 import os
 from typing import Callable
 from urllib.parse import unquote
@@ -34,8 +33,7 @@ def settings_path() -> str:
 
 from app.utils import settings_store as _settings_store  # noqa: E402
 
-SETTINGS_PATH = settings_path()
-_SETTINGS_VALUES: dict[str, str] = _settings_store.load(SETTINGS_PATH)
+_SETTINGS_VALUES: dict[str, str] = _settings_store.load(settings_path())
 for _key, _value in _SETTINGS_VALUES.items():
     if _key not in _REAL_ENV_KEYS and _value:
         os.environ[_key] = _value
@@ -48,8 +46,17 @@ def _env_bool(name: str, default: bool) -> bool:
     return raw.strip().lower() not in ("0", "false", "no", "off")
 
 
-def data_path(name: str) -> str:
-    return os.path.join(DATA_DIR, name)
+def _env_int(name: str, default: int, *, low: int | None = None, high: int | None = None) -> int:
+    raw = os.environ.get(name)
+    try:
+        val = int(raw) if (raw is not None and raw != "") else default
+    except (TypeError, ValueError):
+        val = default
+    if low is not None:
+        val = max(low, val)
+    if high is not None:
+        val = min(high, val)
+    return val
 
 
 _WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
@@ -86,98 +93,97 @@ def user_data_dir(user_id: str) -> str:
     return d
 
 
-# ===== 模型与接口 =====
-API_KEY = os.environ.get("WB_API_KEY") or os.environ.get("WB_CHAT_API_KEY") or ""
-BASE_URL = (os.environ.get("WB_BASE_URL") or os.environ.get("WB_CHAT_BASE_URL")
-            or "https://api.xiaomimimo.com/v1")
-
-EMBED_API_KEY = os.environ.get("WB_EMBED_API_KEY") or ""
-EMBED_BASE_URL = (os.environ.get("WB_EMBED_BASE_URL")
-                  or "https://maas.qianwenaiapi.com/compatible-mode/v1")
-
-CHAT_API_KEY = os.environ.get("WB_CHAT_API_KEY") or ""
-CHAT_BASE_URL = os.environ.get("WB_CHAT_BASE_URL") or BASE_URL
-CHAT_NO_THINK_DEFAULT = "off"
-CHAT_NO_THINK = os.environ.get("WB_CHAT_NO_THINK", CHAT_NO_THINK_DEFAULT)
-MODEL = os.environ.get("WB_MODEL") or "mimo-v2.6-flash"
-STREAM = True
+# ===== 模型、视觉、语音与感官运行期变量（由 _refresh_runtime_vars 统一初始化与重载）=====
+CHAT_NO_THINK_DEFAULT = _settings_store.DEFAULTS["WB_CHAT_NO_THINK"]
 MAX_TOKENS = 2048
 
-# ===== 独立视觉模型（看图 / 看视频按需调用，不配时自动不注册或优雅降级）=====
-VISION_API_KEY = os.environ.get("WB_VISION_API_KEY") or ""
-VISION_BASE_URL = os.environ.get("WB_VISION_BASE_URL") or ""
-VISION_MODEL = os.environ.get("WB_VISION_MODEL") or ""
+API_KEY = ""
+BASE_URL = ""
+EMBED_API_KEY = ""
+EMBED_BASE_URL = ""
+CHAT_API_KEY = ""
+CHAT_BASE_URL = ""
+CHAT_NO_THINK = CHAT_NO_THINK_DEFAULT
+MODEL = ""
+EMBED_MODEL = ""
+EMBED_DIMENSIONS = 2048
+EXTRACT_MODEL = ""
+VISION_API_KEY = ""
+VISION_BASE_URL = ""
+VISION_MODEL = ""
+TTS_ENABLED = True
+TTS_WS_URL = ""
+TTS_API_KEY = ""
+TTS_MODEL = ""
+TTS_VOICE = ""
+AMAP_KEY = ""
+AMAP_CITY = ""
+AMAP_BASE_URL = ""
+GEO_LOCAL_ENABLED = False
+
+
+def _refresh_runtime_vars() -> None:
+    """从当前环境变量与 settings_store.DEFAULTS 刷新所有运行期配置常量。"""
+    global API_KEY, BASE_URL, CHAT_API_KEY, CHAT_BASE_URL, CHAT_NO_THINK
+    global EMBED_API_KEY, EMBED_BASE_URL, MODEL, EMBED_MODEL, EMBED_DIMENSIONS, EXTRACT_MODEL
+    global VISION_API_KEY, VISION_BASE_URL, VISION_MODEL
+    global TTS_ENABLED, TTS_WS_URL, TTS_API_KEY, TTS_MODEL, TTS_VOICE
+    global AMAP_KEY, AMAP_CITY, AMAP_BASE_URL, GEO_LOCAL_ENABLED
+
+    defaults = _settings_store.DEFAULTS
+    API_KEY = os.environ.get("WB_API_KEY") or os.environ.get("WB_CHAT_API_KEY") or ""
+    BASE_URL = (
+        os.environ.get("WB_BASE_URL")
+        or os.environ.get("WB_CHAT_BASE_URL")
+        or defaults["WB_BASE_URL"]
+    )
+    EMBED_API_KEY = os.environ.get("WB_EMBED_API_KEY") or ""
+    EMBED_BASE_URL = os.environ.get("WB_EMBED_BASE_URL") or defaults["WB_EMBED_BASE_URL"]
+    CHAT_API_KEY = os.environ.get("WB_CHAT_API_KEY") or ""
+    CHAT_BASE_URL = os.environ.get("WB_CHAT_BASE_URL") or BASE_URL
+    CHAT_NO_THINK = os.environ.get("WB_CHAT_NO_THINK", defaults["WB_CHAT_NO_THINK"])
+    MODEL = os.environ.get("WB_MODEL") or defaults["WB_MODEL"]
+    EMBED_MODEL = os.environ.get("WB_EMBED_MODEL") or defaults["WB_EMBED_MODEL"]
+    EMBED_DIMENSIONS = _env_int("WB_EMBED_DIMENSIONS", int(defaults["WB_EMBED_DIMENSIONS"]), low=0)
+    EXTRACT_MODEL = os.environ.get("WB_EXTRACT_MODEL") or MODEL
+    VISION_API_KEY = os.environ.get("WB_VISION_API_KEY") or ""
+    VISION_BASE_URL = os.environ.get("WB_VISION_BASE_URL") or defaults["WB_VISION_BASE_URL"]
+    VISION_MODEL = os.environ.get("WB_VISION_MODEL") or defaults["WB_VISION_MODEL"]
+    TTS_ENABLED = _env_bool("WB_TTS_ENABLED", defaults["WB_TTS_ENABLED"] != "0")
+    TTS_WS_URL = os.environ.get("WB_TTS_WS_URL") or defaults["WB_TTS_WS_URL"]
+    TTS_API_KEY = os.environ.get("WB_TTS_API_KEY") or EMBED_API_KEY
+    TTS_MODEL = os.environ.get("WB_TTS_MODEL") or defaults["WB_TTS_MODEL"]
+    TTS_VOICE = os.environ.get("WB_TTS_VOICE") or defaults["WB_TTS_VOICE"]
+    AMAP_KEY = os.environ.get("WB_AMAP_KEY") or ""
+    AMAP_CITY = os.environ.get("WB_AMAP_CITY") or defaults["WB_AMAP_CITY"]
+    AMAP_BASE_URL = (os.environ.get("WB_AMAP_BASE_URL") or "https://restapi.amap.com/v3").rstrip("/")
+    GEO_LOCAL_ENABLED = _env_bool("WB_GEO_LOCAL_ENABLED", defaults["WB_GEO_LOCAL_ENABLED"] != "0")
+
+
+_refresh_runtime_vars()
 
 # ===== 时间与记忆 =====
 INJECT_TIME = True
-EMBED_MODEL = os.environ.get("WB_EMBED_MODEL") or "qwen3.7-text-embedding"
-EMBED_DIMENSIONS = int(os.environ.get("WB_EMBED_DIMENSIONS") or 2048)
-EXTRACT_MODEL = os.environ.get("WB_EXTRACT_MODEL") or MODEL
 NO_THINK = True
-
-MEMORY_CHECK_TIMEOUT = float(os.environ.get("WB_MEMORY_CHECK_TIMEOUT") or 20)
-if not math.isfinite(MEMORY_CHECK_TIMEOUT) or MEMORY_CHECK_TIMEOUT <= 0:
-    raise ValueError("WB_MEMORY_CHECK_TIMEOUT 必须是有限正数（秒）")
-
 WINDOW = 10
-TOP_K = 4
-TOP_K_WORLD = 3
 RECALL_THRESHOLD = 0.50
 MAX_CONSTRAINTS = 8
 MAX_OPEN_LOOPS = 5
 OPEN_LOOP_TTL_DAYS = max(1.0, float(os.environ.get("WB_OPEN_LOOP_TTL_DAYS") or 7))
 AUTO_EXTRACT = True
-EXTRACT_EVERY = 1
 MAX_MEMORIES = 2000
 HALF_LIFE_DAYS = 30
 SUMMARIZE_EVERY = 6
 
-MEMORY_CFG = {
-    "no_think": NO_THINK,
-    "window": WINDOW,
-    "top_k": TOP_K,
-    "top_k_world": TOP_K_WORLD,
-    "threshold": RECALL_THRESHOLD,
-    "max_constraints": MAX_CONSTRAINTS,
-    "max_open_loops": MAX_OPEN_LOOPS,
-    "open_loop_ttl_days": OPEN_LOOP_TTL_DAYS,
-    "auto_extract": AUTO_EXTRACT,
-    "extract_every": EXTRACT_EVERY,
-    "max_memories": MAX_MEMORIES,
-    "half_life_days": HALF_LIFE_DAYS,
-    "summarize_every": SUMMARIZE_EVERY,
-    "check_timeout": MEMORY_CHECK_TIMEOUT,
-}
-
-# ===== 语音合成（TTS）=====
-TTS_ENABLED = _env_bool("WB_TTS_ENABLED", True)
-TTS_WS_URL = os.environ.get("WB_TTS_WS_URL") or "wss://maas.qianwenaiapi.com/api-ws/v1/inference"
-TTS_API_KEY = os.environ.get("WB_TTS_API_KEY") or EMBED_API_KEY
-TTS_MODEL = os.environ.get("WB_TTS_MODEL") or "qwen-audio-3.1-tts-flash"
-TTS_VOICE = os.environ.get("WB_TTS_VOICE") or "anyuqing_v3.1"
+# ===== 语音合成附加参数 =====
 TTS_INSTRUCTION = os.environ.get("WB_TTS_INSTRUCTION") or "自然平和、像日常聊天那样说话，不夸张、不表演。"
-TTS_MAX_CHARS = int(os.environ.get("WB_TTS_MAX_CHARS") or 300)
-TTS_TIMEOUT = int(os.environ.get("WB_TTS_TIMEOUT") or 30)
+TTS_MAX_CHARS = _env_int("WB_TTS_MAX_CHARS", 300, low=1)
+TTS_TIMEOUT = _env_int("WB_TTS_TIMEOUT", 30, low=1)
 
-# ===== 按需感官工具（天气 / 地图 / 定位 / 媒体）=====
-AMAP_KEY = os.environ.get("WB_AMAP_KEY") or ""
-AMAP_CITY = os.environ.get("WB_AMAP_CITY") or ""
-WEATHER_TTL = int(os.environ.get("WB_WEATHER_TTL") or 1800)
-GEO_LOCAL_ENABLED = _env_bool("WB_GEO_LOCAL_ENABLED", False)
-
-def _env_int(name: str, default: int, *, low: int | None = None, high: int | None = None) -> int:
-    raw = os.environ.get(name)
-    try:
-        val = int(raw) if (raw is not None and raw != "") else default
-    except (TypeError, ValueError):
-        val = default
-    if low is not None:
-        val = max(low, val)
-    if high is not None:
-        val = min(high, val)
-    return val
-
-
+# ===== 按需感官工具与上传限制 =====
+WEATHER_TTL = _env_int("WB_WEATHER_TTL", 1800, low=60)
+MAX_AVATAR_BYTES = 5 * 1024 * 1024
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MEDIA_MAX_MB = _env_int("WB_MEDIA_MAX_MB", 50, low=1)
 MEDIA_TTL_SEC = _env_int("WB_MEDIA_TTL_SEC", 3600, low=60)
 VIDEO_MAX_DURATION_SEC = _env_int("WB_VIDEO_MAX_DURATION_SEC", 600, low=10)
@@ -186,16 +192,28 @@ TOOL_MAX_ROUNDS = _env_int("WB_TOOL_MAX_ROUNDS", 3, low=1, high=5)
 
 # ===== 文件名 =====
 MEMORY_DB_NAME = "memory_v2.db"
-LEGACY_V1_DB_NAME = "memory.db"
-KERNEL_FILE_NAME = "kernel.json"
-WORLD_FILE = data_path("world.json")
-MEMORY_DB = data_path(MEMORY_DB_NAME)
 
-# ===== 鉴权与 Web =====
+# ===== 鉴权、配额与 Web =====
 AUTH_REQUIRED = _env_bool("WB_AUTH_REQUIRED", False)
 HOST = (os.environ.get("HOST") or "127.0.0.1").strip()
 PORT = _env_int("PORT", 8765, low=1, high=65535)
-EXIT_WORDS = {"exit", "quit", "q", "退出", "bye"}
+
+
+def admin_token() -> str:
+    return os.environ.get("WB_ADMIN_TOKEN") or ""
+
+
+def daily_turns() -> int:
+    return _env_int("WB_DAILY_TURNS", 300, low=0)
+
+
+def max_services() -> int:
+    return _env_int("WB_MAX_SERVICES", 50, low=1)
+
+
+def workers() -> int:
+    return _env_int("WB_WORKERS", 2, low=0, high=16)
+
 
 _RELOAD_HOOKS: list[Callable[[], None]] = []
 
@@ -260,10 +278,6 @@ def keys_status() -> dict:
 
 def reload() -> None:
     """Re-read settings.json and refresh all runtime constants."""
-    global API_KEY, BASE_URL, CHAT_API_KEY, CHAT_BASE_URL, CHAT_NO_THINK
-    global EMBED_API_KEY, EMBED_BASE_URL, MODEL, EMBED_MODEL, EMBED_DIMENSIONS, EXTRACT_MODEL
-    global VISION_API_KEY, VISION_BASE_URL, VISION_MODEL
-    global TTS_API_KEY, TTS_ENABLED, AMAP_KEY, AMAP_CITY, GEO_LOCAL_ENABLED
     global _SETTINGS_VALUES
 
     values = _settings_store.load(settings_path())
@@ -279,30 +293,7 @@ def reload() -> None:
             os.environ[key] = value
     _SETTINGS_VALUES = values
 
-    API_KEY = os.environ.get("WB_API_KEY") or os.environ.get("WB_CHAT_API_KEY") or ""
-    BASE_URL = (os.environ.get("WB_BASE_URL") or os.environ.get("WB_CHAT_BASE_URL")
-                or "https://api.xiaomimimo.com/v1")
-    EMBED_API_KEY = os.environ.get("WB_EMBED_API_KEY") or ""
-    EMBED_BASE_URL = (os.environ.get("WB_EMBED_BASE_URL")
-                      or "https://maas.qianwenaiapi.com/compatible-mode/v1")
-    CHAT_API_KEY = os.environ.get("WB_CHAT_API_KEY") or ""
-    CHAT_BASE_URL = os.environ.get("WB_CHAT_BASE_URL") or BASE_URL
-    CHAT_NO_THINK = os.environ.get("WB_CHAT_NO_THINK", CHAT_NO_THINK_DEFAULT)
-    MODEL = os.environ.get("WB_MODEL") or "mimo-v2.6-flash"
-    EMBED_MODEL = os.environ.get("WB_EMBED_MODEL") or "qwen3.7-text-embedding"
-    try:
-        EMBED_DIMENSIONS = int(os.environ.get("WB_EMBED_DIMENSIONS") or 2048)
-    except ValueError:
-        EMBED_DIMENSIONS = 2048
-    EXTRACT_MODEL = os.environ.get("WB_EXTRACT_MODEL") or MODEL
-    VISION_API_KEY = os.environ.get("WB_VISION_API_KEY") or ""
-    VISION_BASE_URL = os.environ.get("WB_VISION_BASE_URL") or ""
-    VISION_MODEL = os.environ.get("WB_VISION_MODEL") or ""
-    TTS_API_KEY = os.environ.get("WB_TTS_API_KEY") or EMBED_API_KEY
-    TTS_ENABLED = _env_bool("WB_TTS_ENABLED", True)
-    AMAP_KEY = os.environ.get("WB_AMAP_KEY") or ""
-    AMAP_CITY = os.environ.get("WB_AMAP_CITY") or ""
-    GEO_LOCAL_ENABLED = _env_bool("WB_GEO_LOCAL_ENABLED", False)
+    _refresh_runtime_vars()
     for hook in tuple(_RELOAD_HOOKS):
         try:
             hook()
