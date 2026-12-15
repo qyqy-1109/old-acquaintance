@@ -245,7 +245,19 @@ export function KernelView({
                     <Volume2 className="size-3.5 text-lotus-deep" />
                     <span>语音朗读（流式 TTS）</span>
                   </span>
-                  <span className="text-muted">{tools?.tts_ready ? "已就绪" : "未启用或未配 Key"}</span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                      tools?.tts_ready
+                        ? "bg-celadon-soft text-celadon-deep"
+                        : "bg-paper-warm text-muted"
+                    }`}
+                  >
+                    {tools?.tts_ready
+                      ? "已就绪"
+                      : tools && !tools.tts_enabled
+                      ? "已关闭（设置中可开启）"
+                      : "未配置 TTS Key"}
+                  </span>
                 </div>
               </div>
             </div>

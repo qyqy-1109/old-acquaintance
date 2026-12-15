@@ -303,7 +303,9 @@ export function SettingsModal({
                     const envLocked = meta?.source === "env";
 
                     if (item.toggle) {
-                      const rawVal = (form[item.key] ?? meta?.value ?? "0").trim().toLowerCase();
+                      const rawVal = (form[item.key] || meta?.value || status?.defaults?.[item.key] || "0")
+                        .trim()
+                        .toLowerCase();
                       const checked = rawVal === "1" || rawVal === "true" || rawVal === "yes" || rawVal === "on";
                       return (
                         <div
