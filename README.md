@@ -61,6 +61,8 @@ config/utils  app/config.py      配置加载与重载钩子；时钟、气泡�
 
 ### 1. 启动后端
 
+Windows 用户可直接双击仓库根目录的 **`启动旧识.bat`**（自动选择虚拟环境并拉起浏览器），或手动启动：
+
 ```bash
 pip install -r requirements.txt
 python web.py                     # 默认监听 http://127.0.0.1:8765
