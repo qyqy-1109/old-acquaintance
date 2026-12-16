@@ -54,14 +54,43 @@ _CARD_PARSE_SYSTEM = """你是角色设定整理助手。请将下面这段人�
   "user_call_me": "对方怎么称呼她（<=24字，未提及填\"\"）",
   "core": "她的性格底色、说话风格与小脾气（<=1000字，自然口语描述，去客服腔）",
   "relationship": "两人的关系背景与相处模式（<=400字，未提及填\"\"）",
+  "life_notes": "她的日常切片：职业、作息、常做的事或生活小癖好（<=400字，未提及填\"\"）",
+  "speech_style": "她的说话方式：断句习惯、口癖、标点偏好与绝不使用的禁词（<=300字，未提及填\"\"）",
+  "emotional_pattern": "她的情绪与反差：真实雷点、小脾气与软肋表现（<=300字，未提及填\"\"）",
   "principles": ["最多5条简短相处原则，每条<=80字"],
   "voice_samples": [{"user": "对方说的一句日常话", "assistant": "她会怎么自然回复"}],
   "greeting": "初次见面的自然开场白（<=200字，未提及填\"\"）"
 }
 要求：
-- 忠实保留原文中的性格、口癖、称呼和关系感，不要套用 AI 助手或客服口吻；
+- 忠实保留原文中的性格、生活细节、说话口癖、情绪反差、称呼和关系感，不要套用 AI 助手或客服口吻；
 - voice_samples 最多 4 组，没有合适示例则填 []；
 - 信息缺失的字段留空字符串或空数组，不要杜撰。"""
+
+_CARD_EXPAND_SYSTEM = """你是擅长写「活生生普通人」的人物设定编剧。用户只给了几句话或几个关键词，请你据此立体扩写出一份真实、鲜活、有烟火气的成年人伴侣设定，严格返回以下 JSON 对象，不要附加任何解释或代码块：
+{
+  "name": "自然有生活感的中文名字（<=32字，若原文已指定则严格沿用）",
+  "call_user": "她怎么称呼对方（<=24字，原文未提可留\"\"或给自然称呼）",
+  "user_call_me": "对方怎么称呼她（<=24字，原文未提可给顺口小名或留\"\"）",
+  "core": "她的性格底色与人味细节（<=1000字，用具体做事与相处细节立住人设，拒绝空洞形容词堆砌与客服腔）",
+  "relationship": "两人的关系由来与平时怎么相处（<=400字，像真实恋人/老熟人一样平等自在）",
+  "life_notes": "具体职业/专业、作息节律、日常常做的事、饮食偏好与生活小癖好（<=400字，有真实在过自己日子的生活感）",
+  "speech_style": "明确的断句节奏、常见口癖/语气词、标点偏好，以及她绝不使用的禁用词（<=300字）",
+  "emotional_pattern": "真实的雷点、犯倔或生气时的具体表现，以及嘴硬心软的反差软肋（<=300字）",
+  "principles": ["3到5条简短自然的相处原则，每条<=80字"],
+  "voice_samples": [
+    {"user": "对方发来的一句日常话", "assistant": "短回/随口接话"},
+    {"user": "对方调侃或拿不定主意", "assistant": "唱反调/拌嘴打趣"},
+    {"user": "对方累了或受委屈", "assistant": "不讲大道理的安慰与护短"},
+    {"user": "对方随口问在干嘛或回个早晚安", "assistant": "她自己示弱或主动聊自己的生活琐事"}
+  ],
+  "greeting": "像微信刚切出来随口发的第一句自然开场白（<=200字）"
+}
+硬性要求：
+- 严格遵守成年人平等相处底线：双方均为平等独立的成年人，尊重彼此意愿与边界，绝不涉及未成年人亲密扮演、强迫控制或任何伤害行为；
+- 拒绝「温柔体贴、善解人意、活泼开朗」等空洞形容词，拒绝客服腔、播音腔、工业甜宠模板与端着讲道理；
+- life_notes 必须写清具体职业/作息/生活小癖好；speech_style 必须点明断句、口癖、标点偏好与「绝不使用的禁用词」；emotional_pattern 必须写出真实雷点、小脾气与反差软肋；
+- voice_samples 必须给足 4 组异构的微信口吻示范（分别覆盖：短回、唱反调/拌嘴、安慰护短、自己示弱/聊琐事），自然混用单句与 `@@@` 连发，不要每条都刻意拆句；
+- 用户原话中已给出的名字、称呼、职业、性格或关系必须完整尊重并顺着展开，不得推翻。"""
 
 
 def _clean_single_line(value: Any, max_len: int) -> str:
@@ -192,6 +221,36 @@ def _normalize_kernel_draft(raw: dict[str, Any]) -> dict[str, Any]:
         400,
     )
 
+    raw_life_notes = card.get("life_notes")
+    life_notes = _clean_multiline(
+        _replace_card_placeholders(
+            raw_life_notes if isinstance(raw_life_notes, str) else "",
+            char_name=name,
+            user_name=call_user,
+        ),
+        400,
+    )
+
+    raw_speech_style = card.get("speech_style")
+    speech_style = _clean_multiline(
+        _replace_card_placeholders(
+            raw_speech_style if isinstance(raw_speech_style, str) else "",
+            char_name=name,
+            user_name=call_user,
+        ),
+        300,
+    )
+
+    raw_emotional_pattern = card.get("emotional_pattern")
+    emotional_pattern = _clean_multiline(
+        _replace_card_placeholders(
+            raw_emotional_pattern if isinstance(raw_emotional_pattern, str) else "",
+            char_name=name,
+            user_name=call_user,
+        ),
+        300,
+    )
+
     principles: list[str] = []
     raw_principles = card.get("principles")
     if isinstance(raw_principles, list):
@@ -227,6 +286,9 @@ def _normalize_kernel_draft(raw: dict[str, Any]) -> dict[str, Any]:
         "user_call_me": user_call_me,
         "core": core,
         "relationship": relationship,
+        "life_notes": life_notes,
+        "speech_style": speech_style,
+        "emotional_pattern": emotional_pattern,
         "principles": principles,
         "voice_samples": voice_samples,
         "greeting": greeting,
@@ -366,25 +428,37 @@ class ChatService:
             selected.add("watch_video")
         return selected
 
-    def parse_character_card(self, raw_text: str) -> dict[str, Any]:
-        """轻量导入角色设定：JSON 零延迟本地解析，纯文本调现有 LLM 一键整理；仅返回预览草案，不覆盖内核。"""
+    def parse_character_card(self, raw_text: str, *, mode: str = "parse") -> dict[str, Any]:
+        """轻量导入或一键细化角色设定：
+        - mode == "parse"（默认）：JSON 零延迟本地解析，纯文本调现有 LLM 一键整理；
+        - mode == "expand"：跳过 JSON 直解通道，调现有 LLM 根据简短描述立体扩写完整设定；
+        仅返回预览草案，不覆盖内核。
+        """
         cleaned = str(raw_text or "").replace("\r\n", "\n").replace("\r", "\n").strip()[:_MAX_CARD_RAW_LEN]
         if not cleaned:
             raise ValueError("角色设定内容不能为空")
 
-        local_draft = try_parse_character_card_json(cleaned)
-        if local_draft is not None:
-            return {"draft": local_draft, "source": "json"}
+        resolved_mode = str(mode or "parse").strip().lower()
+        if resolved_mode not in ("parse", "expand"):
+            raise ValueError(f"不支持的模式：{mode}")
+
+        if resolved_mode == "parse":
+            local_draft = try_parse_character_card_json(cleaned)
+            if local_draft is not None:
+                return {"draft": local_draft, "source": "json"}
 
         json_call = getattr(self.llm, "json_call", None)
         if not callable(json_call):
-            raise RuntimeError("当前模型未就绪，暂时无法整理纯文本角色设定")
+            action = "细化生成角色设定" if resolved_mode == "expand" else "整理纯文本角色设定"
+            raise RuntimeError(f"当前模型未就绪，暂时无法{action}")
+        system_prompt = _CARD_EXPAND_SYSTEM if resolved_mode == "expand" else _CARD_PARSE_SYSTEM
         data, err = json_call([
-            {"role": "system", "content": _CARD_PARSE_SYSTEM},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": cleaned},
         ])
         if not isinstance(data, dict):
-            raise RuntimeError(f"未能整理出有效角色设定：{err or '模型返回格式异常'}")
+            action = "细化生成" if resolved_mode == "expand" else "整理出"
+            raise RuntimeError(f"未能{action}有效角色设定：{err or '模型返回格式异常'}")
         return {"draft": _normalize_kernel_draft(data), "source": "llm"}
 
     def prepare(
@@ -423,6 +497,10 @@ class ChatService:
             call_user=self.kernel.call_user,
             user_call_me=self.kernel.user_call_me,
             relationship=self.kernel.relationship,
+            life_notes=self.kernel.life_notes,
+            speech_style=self.kernel.speech_style,
+            emotional_pattern=self.kernel.emotional_pattern,
+            voice_samples=self.kernel.voice_samples,
             last_msg_ts=last_msg_ts,
         )
         attach_note = self.media.format_attachment_note(attachments or [])
@@ -431,7 +509,6 @@ class ChatService:
             recent_messages=recent,
             user_message=user_message,
             attachments_note=attach_note,
-            voice_samples=self.kernel.voice_samples,
         )
         recalled = [
             {"kind": "world", "subject": w["subject"], "text": w["content"]}

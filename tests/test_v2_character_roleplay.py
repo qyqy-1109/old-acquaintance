@@ -25,11 +25,11 @@ from app.domain.extractor import EXTRACT_SYSTEM, SUMMARY_SYSTEM, MemoryExtractor
 from app.domain.kernel import KernelStore
 from app.domain.loops import OpenLoopStore
 from app.domain.memory import MemoryStore
-from app.domain.prompt import build_chat_messages, build_system_prompt
+from app.domain.prompt import ADULT_BOUNDARY_LINE, build_chat_messages, build_system_prompt
 from app.domain.world import WorldStore
 from app.main import app
 from app.services import auth, registry
-from app.services.chat_service import ChatService
+from app.services.chat_service import _CARD_EXPAND_SYSTEM, _CARD_PARSE_SYSTEM, ChatService
 from app.services.llm import LLMRuntime
 from app.storage.db import Database
 
@@ -56,8 +56,15 @@ class KernelStoreRoleplayTests(unittest.TestCase):
             self.assertEqual(kernel.call_user, "")
             self.assertEqual(kernel.user_call_me, "")
             self.assertEqual(kernel.relationship, "")
+            self.assertEqual(kernel.life_notes, "")
+            self.assertEqual(kernel.speech_style, "")
+            self.assertEqual(kernel.emotional_pattern, "")
             self.assertEqual(kernel.voice_samples, [])
             self.assertEqual(kernel.greeting, "")
+            snap = kernel.snapshot()
+            self.assertEqual(snap["life_notes"], "")
+            self.assertEqual(snap["speech_style"], "")
+            self.assertEqual(snap["emotional_pattern"], "")
 
     def test_new_fields_update_and_persistence(self):
         with tempfile.TemporaryDirectory() as d:
@@ -72,6 +79,9 @@ class KernelStoreRoleplayTests(unittest.TestCase):
                 user_call_me="晚晚",
                 core="说话软软的但偶尔会小毒舌，喜欢雨天喝热拿铁。",
                 relationship="在一起两年的恋人，平时像老友也像家人。",
+                life_notes="在书店做策展，早上十点前绝对不起床，下雨天必点一碗加香菜的酸辣粉。",
+                speech_style="爱发短句，很少用句号，嘴上常挂「行吧」「少来」，绝不说「我理解你的感受」。",
+                emotional_pattern="最烦敷衍回「嗯哦」，真气了先冷五分钟，对方递杯热奶茶立马心软。",
                 principles=["不端着讲道理", "难过时先抱抱"],
                 voice_samples=samples,
                 greeting="忙完啦？今天过得怎么样呀。",
@@ -80,6 +90,9 @@ class KernelStoreRoleplayTests(unittest.TestCase):
             self.assertEqual(snap["call_user"], "阿澈")
             self.assertEqual(snap["user_call_me"], "晚晚")
             self.assertEqual(snap["relationship"], "在一起两年的恋人，平时像老友也像家人。")
+            self.assertEqual(snap["life_notes"], "在书店做策展，早上十点前绝对不起床，下雨天必点一碗加香菜的酸辣粉。")
+            self.assertEqual(snap["speech_style"], "爱发短句，很少用句号，嘴上常挂「行吧」「少来」，绝不说「我理解你的感受」。")
+            self.assertEqual(snap["emotional_pattern"], "最烦敷衍回「嗯哦」，真气了先冷五分钟，对方递杯热奶茶立马心软。")
             self.assertEqual(snap["voice_samples"], samples)
             self.assertEqual(snap["greeting"], "忙完啦？今天过得怎么样呀。")
 
@@ -88,8 +101,25 @@ class KernelStoreRoleplayTests(unittest.TestCase):
             self.assertEqual(reloaded.call_user, "阿澈")
             self.assertEqual(reloaded.user_call_me, "晚晚")
             self.assertEqual(reloaded.relationship, "在一起两年的恋人，平时像老友也像家人。")
+            self.assertEqual(reloaded.life_notes, "在书店做策展，早上十点前绝对不起床，下雨天必点一碗加香菜的酸辣粉。")
+            self.assertEqual(reloaded.speech_style, "爱发短句，很少用句号，嘴上常挂「行吧」「少来」，绝不说「我理解你的感受」。")
+            self.assertEqual(reloaded.emotional_pattern, "最烦敷衍回「嗯哦」，真气了先冷五分钟，对方递杯热奶茶立马心软。")
             self.assertEqual(reloaded.voice_samples, samples)
             self.assertEqual(reloaded.greeting, "忙完啦？今天过得怎么样呀。")
+
+            # 超长细化字段应按上限（400 / 300 / 300）截断并落盘
+            truncated = reloaded.update(
+                life_notes="生" * 450,
+                speech_style="语" * 350,
+                emotional_pattern="情" * 350,
+            )
+            self.assertEqual(len(truncated["life_notes"]), 400)
+            self.assertEqual(len(truncated["speech_style"]), 300)
+            self.assertEqual(len(truncated["emotional_pattern"]), 300)
+            reloaded_again = KernelStore(d)
+            self.assertEqual(len(reloaded_again.life_notes), 400)
+            self.assertEqual(len(reloaded_again.speech_style), 300)
+            self.assertEqual(len(reloaded_again.emotional_pattern), 300)
 
 
 class PromptRoleplayTests(unittest.TestCase):
@@ -162,28 +192,87 @@ class PromptRoleplayTests(unittest.TestCase):
         )
         self.assertLess(len(prompt), 600, f"最小参数常驻预算超限（{len(prompt)} 字）：\n{prompt}")
 
+    def test_prompt_deep_persona_fields_zero_overhead_and_tail_adult_boundary(self):
+        now = dt.datetime(2026, 12, 15, 20, 0)
+        base_kwargs = dict(
+            name="林晚",
+            core="自然温柔，偶尔嘴硬。",
+            principles=["像微信闲聊一样接话"],
+            constraints=["对花生过敏"],
+            open_loops=[{"topic": "看展", "summary": "周六去美术馆", "due_date": "2026-12-19"}],
+            inject_time=True,
+            now=now,
+        )
+        prompt_legacy = build_system_prompt(**base_kwargs)
+        prompt_empty_new = build_system_prompt(
+            **base_kwargs,
+            life_notes="",
+            speech_style="",
+            emotional_pattern="",
+            voice_samples=(),
+        )
+        # 空字段零字符开销
+        self.assertEqual(prompt_empty_new, prompt_legacy)
+
+        life = "在设计工作室画插画，每天下午三点必喝冰美式，养了一只叫土豆的矮脚猫。"
+        speech = "喜欢短句连发，口癖是「行吧」「少来这套」，绝不说「作为AI」或客服套话。"
+        emotion = "最烦被敷衍糊弄，真生气会沉默几分钟，哄两句递吃的就软下来。"
+        prompt_rich = build_system_prompt(
+            **base_kwargs,
+            life_notes=life,
+            speech_style=speech,
+            emotional_pattern=emotion,
+            multi_message=False,
+        )
+        self.assertIn(life, prompt_rich)
+        self.assertIn(speech, prompt_rich)
+        self.assertIn(emotion, prompt_rich)
+        self.assertIn(ADULT_BOUNDARY_LINE, prompt_rich)
+        # ADULT_BOUNDARY_LINE 应位于人设细化段与动态记忆段之后（尾部）
+        boundary_pos = prompt_rich.index(ADULT_BOUNDARY_LINE)
+        self.assertGreater(boundary_pos, prompt_rich.index(life))
+        self.assertGreater(boundary_pos, prompt_rich.index(speech))
+        self.assertGreater(boundary_pos, prompt_rich.index(emotion))
+        self.assertGreater(boundary_pos, prompt_rich.index("</memory_context>"))
+
     def test_build_chat_messages_voice_samples_short_vs_long_history(self):
         samples = [
             {"user": "好累啊", "assistant": "过来靠一会儿，今晚啥也别想啦"},
             {"user": "饿了", "assistant": "点个热汤面还是下楼吃烧烤呀"},
         ]
 
+        # voice_samples 常驻注入 system prompt，并明确标明「不是刚才发生的」防串台
+        sys_prompt = build_system_prompt(
+            name="林晚",
+            core="说话自然松弛。",
+            principles=[],
+            constraints=[],
+            open_loops=[],
+            voice_samples=samples,
+            inject_time=False,
+        )
+        self.assertIn("好累啊", sys_prompt)
+        self.assertIn("过来靠一会儿，今晚啥也别想啦", sys_prompt)
+        self.assertIn("点个热汤面还是下楼吃烧烤呀", sys_prompt)
+        self.assertRegex(sys_prompt, r"不是刚才|并非刚才|不是真.*发生|不是刚刚|非真实对话")
+
         short_recent = [
             {"role": "user", "content": "刚到家"},
             {"role": "assistant", "content": "洗个热水澡歇会儿吧"},
         ]
         msgs_short = build_chat_messages(
-            system_prompt="你是林晚。",
+            system_prompt=sys_prompt,
             recent_messages=short_recent,
             user_message="今天好冷",
             voice_samples=samples,
         )
-        short_contents = [m["content"] for m in msgs_short]
-        self.assertIn("过来靠一会儿，今晚啥也别想啦", short_contents)
-        self.assertIn("点个热汤面还是下楼吃烧烤呀", short_contents)
+        # 无论短历史还是长历史，build_chat_messages 绝不把示范对话伪装成真实 user/assistant 历史消息
+        self.assertEqual(len(msgs_short), 1 + len(short_recent) + 1)
+        short_non_system = [m["content"] for m in msgs_short[1:]]
+        self.assertNotIn("过来靠一会儿，今晚啥也别想啦", short_non_system)
+        self.assertNotIn("点个热汤面还是下楼吃烧烤呀", short_non_system)
         self.assertEqual(msgs_short[-1], {"role": "user", "content": "今天好冷"})
 
-        # 长历史（>= 6 条）自动让位，不再注入 voice_samples
         long_recent = [
             {"role": "user", "content": "m1"},
             {"role": "assistant", "content": "r1"},
@@ -193,14 +282,16 @@ class PromptRoleplayTests(unittest.TestCase):
             {"role": "assistant", "content": "r3"},
         ]
         msgs_long = build_chat_messages(
-            system_prompt="你是林晚。",
+            system_prompt=sys_prompt,
             recent_messages=long_recent,
             user_message="今天好冷",
             voice_samples=samples,
         )
-        long_contents = [m["content"] for m in msgs_long]
-        self.assertNotIn("过来靠一会儿，今晚啥也别想啦", long_contents)
-        self.assertNotIn("点个热汤面还是下楼吃烧烤呀", long_contents)
+        self.assertEqual(len(msgs_long), 1 + len(long_recent) + 1)
+        long_non_system = [m["content"] for m in msgs_long[1:]]
+        self.assertNotIn("过来靠一会儿，今晚啥也别想啦", long_non_system)
+        self.assertNotIn("点个热汤面还是下楼吃烧烤呀", long_non_system)
+        self.assertIn("过来靠一会儿，今晚啥也别想啦", msgs_long[0]["content"])
 
 
 class ChatServiceRoleplayTests(unittest.TestCase):
@@ -345,6 +436,9 @@ class ChatServiceRoleplayTests(unittest.TestCase):
         self.assertIn("小栀是一家社区花店的老板娘", draft_st["core"])
         self.assertIn("慢热但对你很黏人", draft_st["core"])
         self.assertIn("同一条老街", draft_st["relationship"])
+        self.assertEqual(draft_st["life_notes"], "")
+        self.assertEqual(draft_st["speech_style"], "")
+        self.assertEqual(draft_st["emotional_pattern"], "")
         self.assertIn("刚把门关上", draft_st["greeting"])
         self.assertEqual(len(draft_st["voice_samples"]), 2)
         self.assertEqual(draft_st["voice_samples"][0]["user"], "今天花店忙吗")
@@ -354,9 +448,31 @@ class ChatServiceRoleplayTests(unittest.TestCase):
         res_llm = svc.parse_character_card("名字叫苏棠，叫我阿远，我叫她棠棠，性格爱笑嘴硬，喜欢奶茶三分糖。")
         self.assertEqual(res_llm["source"], "llm")
         self.assertEqual(len(llm_calls), 1)
+        self.assertEqual(llm_calls[0][0]["content"], _CARD_PARSE_SYSTEM)
         self.assertEqual(res_llm["draft"]["name"], "苏棠")
         self.assertEqual(res_llm["draft"]["call_user"], "阿远")
         self.assertEqual(svc.kernel.name, before_name, "LLM 整理后同样不得自动覆盖 kernel.json")
+
+    def test_prepare_injects_deep_persona_and_voice_samples_only_in_system_prompt(self):
+        svc = self._make_service()
+        svc.kernel.update(
+            name="林晚",
+            core="嘴硬心软的成年伴侣。",
+            life_notes="在老城区独立书店管选品，夜猫子。",
+            speech_style="短句多，爱用「行吧」，绝不说客服套话。",
+            emotional_pattern="吃软不吃硬，委屈时会突然安静。",
+            voice_samples=[
+                {"user": "我快饿晕了", "assistant": "活该让你午饭不好好吃@@@想吃啥我看看外卖"},
+            ],
+        )
+        messages, _ = svc.prepare("刚下班", multi_message=True)
+        sys_text = messages[0]["content"]
+        self.assertIn("独立书店管选品", sys_text)
+        self.assertIn("爱用「行吧」", sys_text)
+        self.assertIn("吃软不吃硬", sys_text)
+        self.assertIn("活该让你午饭不好好吃", sys_text)
+        self.assertEqual(len(messages), 2)
+        self.assertEqual(messages[1], {"role": "user", "content": "刚下班"})
 
     def test_http_kernel_parse_and_update_extended_fields(self):
         registry.close_all()
@@ -372,18 +488,31 @@ class ChatServiceRoleplayTests(unittest.TestCase):
             self.assertEqual(json_resp.status_code, 200, json_resp.text)
             self.assertEqual(json_resp.json()["source"], "json")
             self.assertEqual(json_resp.json()["draft"]["name"], "林晚")
+            self.assertEqual(json_resp.json()["draft"]["life_notes"], "")
+            self.assertEqual(json_resp.json()["draft"]["speech_style"], "")
+            self.assertEqual(json_resp.json()["draft"]["emotional_pattern"], "")
 
             # 未配 Key 时，纯文本需要 LLM 整理 -> 返回 503 提示
             text_resp = client.post("/api/kernel/parse", json={"raw_text": "她叫林晚，性格温柔爱笑"})
             self.assertEqual(text_resp.status_code, 503)
 
-            # PUT /api/kernel 透传全部新字段
+            # 未配 Key 时，mode="expand" 即使传 JSON 也必须走 Key 校验并返回 503
+            expand_no_key = client.post(
+                "/api/kernel/parse",
+                json={"raw_text": json.dumps({"name": "林晚"}, ensure_ascii=False), "mode": "expand"},
+            )
+            self.assertEqual(expand_no_key.status_code, 503)
+
+            # PUT /api/kernel 透传全部新字段（含 3 个深描字段）
             put_resp = client.put("/api/kernel", json={
                 "name": "林晚",
                 "call_user": "阿澈",
                 "user_call_me": "晚晚",
                 "core": "说话温柔松弛。",
                 "relationship": "恋人。",
+                "life_notes": "在花艺工作室上班，下班爱逛菜市场挑草莓。",
+                "speech_style": "短句为主，爱用「好嘛」「别闹」，绝不说客服腔。",
+                "emotional_pattern": "讨厌冷暴力，气头上一分钟后被逗笑就会破功。",
                 "principles": ["自然接话"],
                 "voice_samples": [{"user": "早安", "assistant": "早呀阿澈，睡醒啦"}],
                 "greeting": "早呀。",
@@ -393,8 +522,62 @@ class ChatServiceRoleplayTests(unittest.TestCase):
             self.assertEqual(got["call_user"], "阿澈")
             self.assertEqual(got["user_call_me"], "晚晚")
             self.assertEqual(got["relationship"], "恋人。")
+            self.assertEqual(got["life_notes"], "在花艺工作室上班，下班爱逛菜市场挑草莓。")
+            self.assertEqual(got["speech_style"], "短句为主，爱用「好嘛」「别闹」，绝不说客服腔。")
+            self.assertEqual(got["emotional_pattern"], "讨厌冷暴力，气头上一分钟后被逗笑就会破功。")
             self.assertEqual(got["greeting"], "早呀。")
             self.assertEqual(len(got["voice_samples"]), 1)
+        registry.close_all()
+
+    def test_http_kernel_parse_expand_mode_calls_llm_and_normalizes_deep_fields(self):
+        registry.close_all()
+        seen_msgs: list[list[dict]] = []
+
+        def fake_expand_json(msgs):
+            seen_msgs.append(msgs)
+            return (
+                {
+                    "name": "沈知意",
+                    "call_user": "阿澈",
+                    "user_call_me": "知意",
+                    "core": "表面清冷利落、私下爱吃甜食还会暗暗记仇的同龄成年女友。",
+                    "relationship": "合租后来走到一起的恋人，日常拌嘴但很护短。",
+                    "life_notes": "在出版社做装帧编辑，晚上十一点半前绝不睡觉，抽屉常备海盐焦糖饼干。" + "x" * 420,
+                    "speech_style": "断句利落，常用「行吧」「少贫」，绝不说「我理解你的情绪」这种客服套话。",
+                    "emotional_pattern": "最雷敷衍和失约，生气时会先收起笑脸不理人，递热可可就软下来。",
+                    "principles": ["平等聊天不端着", "嘴硬但护短"],
+                    "voice_samples": [
+                        {"user": "到家了", "assistant": "嗯，快去洗手"},
+                        {"user": "我是不是又帅了", "assistant": "少往自己脸上贴金@@@先把昨晚的碗刷了再说"},
+                        {"user": "今天被甲方折腾惨了", "assistant": "哪个不长眼的又瞎改需求@@@今晚别做饭了，我点锅热汤给你"},
+                        {"user": "在干嘛呢", "assistant": "刚赶完一版封面眼睛酸死了，想吃楼下那家烤红薯"},
+                    ],
+                    "greeting": "刚校完稿喘口气，你今晚早点回吗？",
+                },
+                "",
+            )
+
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
+            before_name = app.state.service.kernel.name
+            with patch.object(app.state.service.llm, "json_call", side_effect=fake_expand_json):
+                # 哪怕传 JSON 文本，mode="expand" 也不走本地直解，必须调 LLM 扩写
+                resp = client.post(
+                    "/api/kernel/parse",
+                    json={"raw_text": '{"idea": "出版社编辑女友，嘴硬心软"}', "mode": "expand"},
+                )
+            self.assertEqual(resp.status_code, 200, resp.text)
+            body = resp.json()
+            self.assertEqual(body["source"], "llm")
+            self.assertEqual(len(seen_msgs), 1)
+            self.assertEqual(seen_msgs[0][0]["content"], _CARD_EXPAND_SYSTEM)
+            draft = body["draft"]
+            self.assertEqual(draft["name"], "沈知意")
+            self.assertEqual(len(draft["life_notes"]), 400)
+            self.assertIn("装帧编辑", draft["life_notes"])
+            self.assertIn("绝不说", draft["speech_style"])
+            self.assertIn("最雷敷衍", draft["emotional_pattern"])
+            self.assertEqual(len(draft["voice_samples"]), 4)
+            self.assertEqual(app.state.service.kernel.name, before_name, "expand 预览不得直接覆写 kernel.json")
         registry.close_all()
 
 
@@ -468,6 +651,12 @@ class MemoryExtractorRoleplayTests(unittest.TestCase):
                 self.assertEqual(world.match_entities("今天想翻翻之前的记忆和小记还有其他设定"), [])
             finally:
                 db.close()
+
+    def test_extract_system_guides_capturing_her_own_daily_life(self):
+        self.assertRegex(
+            EXTRACT_SYSTEM,
+            r"她自己|自身|她.*近况|她.*日常|她.*琐事|她.*生活|自己.*近况|自己.*琐事",
+        )
 
 
 class V21ReviewHardeningTests(unittest.TestCase):
@@ -717,9 +906,11 @@ class V21ReviewHardeningTests(unittest.TestCase):
             self.assertTrue(any(e.get("text") == "在呢" for e in events))
             self.assertEqual(len(seen_chat), 1)
             self.assertTrue(all(m["role"] != "system" for m in seen_chat[0]))
+            self.assertEqual(seen_chat[0][0]["role"], "user")
             self.assertIn("你是周念。", seen_chat[0][0]["content"])
-            self.assertEqual(seen_chat[0][1]["role"], "assistant")
-            self.assertEqual(seen_chat[0][2]["content"], "加班好累")
+            self.assertIn("加班好累", seen_chat[0][0]["content"])
+            self.assertNotIn("不要跳出角色", seen_chat[0][0]["content"])
+            self.assertNotIn("嗯，来啦。", " ".join(m["content"] for m in seen_chat[0]))
 
             data, err = rt.json_call([
                 {"role": "system", "content": "返回JSON"},

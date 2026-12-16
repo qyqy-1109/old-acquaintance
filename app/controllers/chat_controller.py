@@ -378,6 +378,9 @@ def update_kernel(body: KernelIn, request: Request) -> dict:
             user_call_me=body.user_call_me,
             core=body.core,
             relationship=body.relationship,
+            life_notes=body.life_notes,
+            speech_style=body.speech_style,
+            emotional_pattern=body.emotional_pattern,
             principles=body.principles,
             voice_samples=body.voice_samples,
             greeting=body.greeting,
@@ -390,10 +393,12 @@ def update_kernel(body: KernelIn, request: Request) -> dict:
 def parse_kernel_card(body: KernelParseIn, request: Request) -> dict:
     _same_origin(request)
     service = svc(request)
-    if try_parse_character_card_json(body.raw_text) is None:
+    if body.mode == "expand":
+        _require_keys("根据几句话细化生成人格需要先在设置页配置模型 API Key。")
+    elif try_parse_character_card_json(body.raw_text) is None:
         _require_keys("整理纯文本设定需要先在设置页配置模型 API Key；粘贴 JSON 角色卡则可直接本地导入。")
     try:
-        return service.parse_character_card(body.raw_text)
+        return service.parse_character_card(body.raw_text, mode=body.mode)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:

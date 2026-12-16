@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -43,6 +45,9 @@ class KernelIn(BaseModel):
     user_call_me: str | None = Field(default=None, max_length=24)
     core: str | None = Field(default=None, max_length=1000)
     relationship: str | None = Field(default=None, max_length=400)
+    life_notes: str | None = Field(default=None, max_length=400)
+    speech_style: str | None = Field(default=None, max_length=300)
+    emotional_pattern: str | None = Field(default=None, max_length=300)
     principles: list[str] | None = Field(default=None, max_length=5)
     voice_samples: list[dict[str, str]] | None = Field(default=None, max_length=4)
     greeting: str | None = Field(default=None, max_length=200)
@@ -50,6 +55,7 @@ class KernelIn(BaseModel):
 
 class KernelParseIn(BaseModel):
     raw_text: str = Field(..., min_length=1, max_length=12000)
+    mode: Literal["parse", "expand"] = Field(default="parse")
 
 
 class LoopIn(BaseModel):

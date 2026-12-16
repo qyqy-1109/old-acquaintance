@@ -63,7 +63,7 @@ def _is_unsupported_sampling_error(exc: Exception) -> bool:
     if not isinstance(exc, BadRequestError) or getattr(exc, "status_code", None) != 400:
         return False
     text = f"{getattr(exc, 'body', '')} {exc}".lower()
-    return any(k in text for k in ("temperature", "top_p")) and any(
+    return any(k in text for k in ("temperature", "top_p", "presence_penalty", "frequency_penalty")) and any(
         m in text
         for m in (
             "not supported",
@@ -107,7 +107,10 @@ def _extract_vision_text(msg: Any) -> str:
 
 
 def _fold_chat_system(messages: list[dict]) -> list[dict]:
-    """将主对话的 role=system 折成首轮角色预热对，兼容会吞掉 system role 的反代/中转。"""
+    """将主对话的 role=system 折入首条 user 上下文，兼容会吞掉 system role 的反代/中转。
+
+    避免插入「进入角色/不要跳出」类元指令或写死软糯回执，防止诱发演戏感与语气偏置。
+    """
     sys_parts = [
         str(m.get("content") or "").strip()
         for m in messages
@@ -117,17 +120,13 @@ def _fold_chat_system(messages: list[dict]) -> list[dict]:
         return [dict(m) for m in messages]
     rest = [dict(m) for m in messages if m.get("role") != "system"]
     sys_text = "\n\n".join(sys_parts)
-    priming = [
-        {
-            "role": "user",
-            "content": (
-                f"<character_context>\n{sys_text}\n</character_context>\n"
-                "请完全进入上面的角色与我自然微信聊天，不要跳出角色或复述设定。"
-            ),
-        },
-        {"role": "assistant", "content": "嗯，来啦。"},
-    ]
-    return priming + rest
+    header = f"<character_context>\n{sys_text}\n</character_context>"
+    if rest and rest[0].get("role") == "user":
+        first_body = str(rest[0].get("content") or "").strip()
+        merged = f"{header}\n\n{first_body}" if first_body else header
+        rest[0] = {**rest[0], "content": merged}
+        return rest
+    return [{"role": "user", "content": header}, *rest]
 
 
 def _serialize_tool_result(result: dict[str, Any], *, ok: bool) -> str:
@@ -307,6 +306,8 @@ class LLMRuntime:
             if self._sampling_allowed():
                 kw["temperature"] = config.CHAT_TEMPERATURE
                 kw["top_p"] = config.CHAT_TOP_P
+                kw["presence_penalty"] = 0.35
+                kw["frequency_penalty"] = 0.25
             if use_tools:
                 kw["tools"] = schemas
                 kw["tool_choice"] = "auto"
@@ -324,11 +325,13 @@ class LLMRuntime:
                         kw.pop("tools", None)
                         kw.pop("tool_choice", None)
                         continue
-                    if ("temperature" in kw or "top_p" in kw) and _is_unsupported_sampling_error(exc):
+                    if any(k in kw for k in ("temperature", "top_p", "presence_penalty", "frequency_penalty")) and _is_unsupported_sampling_error(exc):
                         log.warning("模型 %s 不支持自定义采样参数，已改用默认采样", config.MODEL)
                         self._mark_no_sampling()
                         kw.pop("temperature", None)
                         kw.pop("top_p", None)
+                        kw.pop("presence_penalty", None)
+                        kw.pop("frequency_penalty", None)
                         continue
                     raise
 

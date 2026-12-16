@@ -57,6 +57,9 @@ const DEMO_STATE: AppStateData = {
     user_call_me: DEMO_PRESET.user_call_me,
     core: DEMO_PRESET.core,
     relationship: DEMO_PRESET.relationship,
+    life_notes: DEMO_PRESET.life_notes,
+    speech_style: DEMO_PRESET.speech_style,
+    emotional_pattern: DEMO_PRESET.emotional_pattern,
     principles: DEMO_PRESET.principles,
     voice_samples: DEMO_PRESET.voice_samples,
     greeting: DEMO_PRESET.greeting,
@@ -1023,17 +1026,29 @@ export function App() {
                         notify(err instanceof Error ? err.message : "保存失败", "err");
                       }
                     }}
-                    onParseCard={async rawText => {
+                    onParseCard={async (rawText, mode = "parse") => {
                       if (demo) {
                         notify("演示模式下为只读", "err");
                         throw new Error("readonly");
                       }
                       try {
-                        const res = await api.parseKernelCard(rawText);
-                        notify("整理好了，预览微调后点保存生效", "ok");
+                        const res = await api.parseKernelCard(rawText, mode);
+                        notify(
+                          mode === "expand"
+                            ? "细化好了，展开细节确认后点保存生效"
+                            : "整理好了，预览微调后点保存生效",
+                          "ok",
+                        );
                         return res;
                       } catch (err) {
-                        notify(err instanceof Error ? err.message : "整理人设失败", "err");
+                        notify(
+                          err instanceof Error
+                            ? err.message
+                            : mode === "expand"
+                            ? "细化人设失败"
+                            : "整理人设失败",
+                          "err",
+                        );
                         throw err;
                       }
                     }}

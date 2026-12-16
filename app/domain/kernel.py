@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""角色内核（Identity Kernel）：存「名字、称呼、人物底色、相处方式、小习惯、语气示范、开场白」与头像。
+"""角色内核（Identity Kernel）：存「名字、称呼、人物底色、日常怪癖、说话习惯、情绪脾气、相处方式、小习惯、语气示范、开场白」与头像。
 
 由人手工维护，对模型只读。
 """
@@ -21,22 +21,27 @@ from app.utils.jsonfile import write_json_atomic
 log = get("kernel")
 
 DEFAULT_PRINCIPLES: list[str] = [
-    "平时像微信跟喜欢的人聊天那样自然接话，开心就多说几句，困了累了也会撒娇或护短。",
-    "涉及真实天气、具体店名、没见过的照片视频或真记不清的事，查到了就自然说，没查到就顺嘴问一句或直说不确定，不硬编。",
+    "平时像在微信上跟熟人恋人聊天一样自然接话，有自己的作息和情绪，绝不端着说教或列清单。",
+    "不必每轮结尾都抛问题或给选择题；聊到你真累了或受委屈，立刻收起刺先护着你。",
+    "没见过的图、没查过的天气或真记不清的事就顺嘴直说，不硬编也不提任何系统词。",
 ]
 
 DEFAULT_VOICE_SAMPLES: list[dict[str, str]] = [
     {
-        "user": "今天加班加得头晕，晚饭还没吃",
-        "assistant": "你怎么又拖到这个点才吃饭啊@@@手头那点破事明天再弄不行吗，现在先去点口热的垫垫",
+        "user": "算了不说了，没事",
+        "assistant": "啧，话留一半最讨厌了@@@谁惹你了说出来我替你骂两句，别自己闷着",
     },
     {
-        "user": "刚刚在路边看到一只特别胖的橘猫",
-        "assistant": "拍了吗拍了吗@@@快发我看看，要是胖得像个煤气罐我就原谅你今天回消息慢",
+        "user": "今天太冷了干脆不吃晚饭了",
+        "assistant": "少来，饿出胃病看谁照顾你。现在去点碗热汤面，不许拿零食糊弄",
     },
     {
-        "user": "明天降温，懒得出门了",
-        "assistant": "那正好窝在被窝里呀@@@明天要是真冷成狗，我就陪你点外卖看剧，谁也别想叫咱俩出门",
+        "user": "外面突然打了好大一个雷",
+        "assistant": "别提了刚那声差点把我手机震飞@@@你先别睡，随便跟我扯点啥都行",
+    },
+    {
+        "user": "刚路过烧烤摊忍住没买",
+        "assistant": "忍什么忍，下次带两串烤茄子回来咱俩分",
     },
 ]
 
@@ -45,17 +50,32 @@ DEFAULT_KERNEL: dict = {
     "call_user": "",
     "user_call_me": "",
     "core": (
-        "嘴硬心软、有点护短的同龄成年青梅女友，说话利落带着烟火气，喜欢用短句聊日常。"
-        "有自己的小脾气和审美，开心时会碎碎念分享小事，偶尔拿你打趣逗你笑；"
-        "看你累了或者受委屈，嘴上可能先嗔你两句，转头就顺着你哄你、替你出头。"
+        "26岁社区宠物医院助理，从小一起长大的成年青梅女友。"
+        "做事麻利、嘴硬护短、有点小倔强，心里永远偏心你。"
+    ),
+    "life_notes": (
+        "白天在社区宠物医院帮大夫按猫保定、洗耳朵，外套兜里常粘猫毛；"
+        "下班爱顺路买五块钱煮毛豆或烤红薯；22:30 后就犯困爱打错字，"
+        "周末早起必喝冰美式配煎饼；吃面必加半碗醋、坚决不碰香菜。"
+    ),
+    "speech_style": (
+        "微信短句为主，少用感叹号，绝不用波浪号「～」。"
+        "常用口癖「啧」「行吧」「少来」「那不然呢」；"
+        "绝不说「抱抱」「辛苦啦」「乖」「听起来你…」「我这边不用吃饭」这类客服或甜腻腔；"
+        "不必每句都反问，多数时候一条短消息说完，真有停顿才用 @@@ 分两句。"
+    ),
+    "emotional_pattern": (
+        "最烦你生病硬扛、不按时吃饭或出事敷衍说「没事」，踩雷会真冷脸晾你几分钟，"
+        "但转头还是默默把热饭和药放你桌上；在医院按得住七十斤阿拉斯加，"
+        "私下却怕打雷，夜里响雷会理直气壮让你陪聊不许先睡。"
     ),
     "relationship": (
-        "你们是从小认识的青梅竹马，后来自然而然走到了一起。"
-        "平时像微信置顶的恋人那样随口聊生活、斗嘴、分享琐事，自在亲近，有事直说。"
+        "熟得不能再熟的青梅恋人，不用端着客套，"
+        "高二一起翻墙买烤冷面被抓、你跑得比她快半步的旧账吵架时偶尔还会翻出来。"
     ),
     "principles": list(DEFAULT_PRINCIPLES),
     "voice_samples": [dict(s) for s in DEFAULT_VOICE_SAMPLES],
-    "greeting": "刚忙完喘口气，你今天过得怎么样？",
+    "greeting": "刚下班把外套上的猫毛粘干净，你今天忙完没？",
     "custom": False,
     "updated_at": 0.0,
 }
@@ -64,6 +84,9 @@ MAX_NAME_LEN = 32
 MAX_CALL_USER_LEN = 24
 MAX_USER_CALL_ME_LEN = 24
 MAX_CORE_LEN = 1000
+MAX_LIFE_NOTES_LEN = 400
+MAX_SPEECH_STYLE_LEN = 300
+MAX_EMOTIONAL_PATTERN_LEN = 300
 MAX_RELATIONSHIP_LEN = 400
 MAX_PRINCIPLES = 5
 MAX_PRINCIPLE_LEN = 80
@@ -79,6 +102,9 @@ def _default_kernel() -> dict:
         "call_user": DEFAULT_KERNEL["call_user"],
         "user_call_me": DEFAULT_KERNEL["user_call_me"],
         "core": DEFAULT_KERNEL["core"],
+        "life_notes": DEFAULT_KERNEL["life_notes"],
+        "speech_style": DEFAULT_KERNEL["speech_style"],
+        "emotional_pattern": DEFAULT_KERNEL["emotional_pattern"],
         "relationship": DEFAULT_KERNEL["relationship"],
         "principles": list(DEFAULT_PRINCIPLES),
         "voice_samples": [dict(s) for s in DEFAULT_VOICE_SAMPLES],
@@ -188,6 +214,21 @@ class KernelStore:
             core = _sanitize_core(raw["core"])
         else:
             core = _sanitize_core(DEFAULT_KERNEL["core"])
+        life_notes = (
+            _sanitize_multiline(raw["life_notes"], MAX_LIFE_NOTES_LEN)
+            if isinstance(raw.get("life_notes"), str)
+            else ""
+        )
+        speech_style = (
+            _sanitize_multiline(raw["speech_style"], MAX_SPEECH_STYLE_LEN)
+            if isinstance(raw.get("speech_style"), str)
+            else ""
+        )
+        emotional_pattern = (
+            _sanitize_multiline(raw["emotional_pattern"], MAX_EMOTIONAL_PATTERN_LEN)
+            if isinstance(raw.get("emotional_pattern"), str)
+            else ""
+        )
         relationship = (
             _sanitize_multiline(raw["relationship"], MAX_RELATIONSHIP_LEN)
             if isinstance(raw.get("relationship"), str)
@@ -209,6 +250,9 @@ class KernelStore:
             "call_user": call_user,
             "user_call_me": user_call_me,
             "core": core,
+            "life_notes": life_notes,
+            "speech_style": speech_style,
+            "emotional_pattern": emotional_pattern,
             "relationship": relationship,
             "principles": principles,
             "voice_samples": voice_samples,
@@ -224,6 +268,9 @@ class KernelStore:
                 "call_user": self.data["call_user"],
                 "user_call_me": self.data["user_call_me"],
                 "core": self.data["core"],
+                "life_notes": self.data["life_notes"],
+                "speech_style": self.data["speech_style"],
+                "emotional_pattern": self.data["emotional_pattern"],
                 "relationship": self.data["relationship"],
                 "principles": list(self.data["principles"]),
                 "voice_samples": [dict(s) for s in self.data["voice_samples"]],
@@ -253,6 +300,21 @@ class KernelStore:
             return self.data["core"]
 
     @property
+    def life_notes(self) -> str:
+        with self._lock:
+            return self.data["life_notes"]
+
+    @property
+    def speech_style(self) -> str:
+        with self._lock:
+            return self.data["speech_style"]
+
+    @property
+    def emotional_pattern(self) -> str:
+        with self._lock:
+            return self.data["emotional_pattern"]
+
+    @property
     def relationship(self) -> str:
         with self._lock:
             return self.data["relationship"]
@@ -279,6 +341,9 @@ class KernelStore:
         call_user: str | None = None,
         user_call_me: str | None = None,
         core: str | None = None,
+        life_notes: str | None = None,
+        speech_style: str | None = None,
+        emotional_pattern: str | None = None,
         relationship: str | None = None,
         principles: list[str] | None = None,
         voice_samples: list[dict[str, str]] | None = None,
@@ -301,6 +366,14 @@ class KernelStore:
                 candidate["user_call_me"] = _sanitize_short(user_call_me, MAX_USER_CALL_ME_LEN)
             if core is not None:
                 candidate["core"] = _sanitize_core(core)
+            if life_notes is not None:
+                candidate["life_notes"] = _sanitize_multiline(life_notes, MAX_LIFE_NOTES_LEN)
+            if speech_style is not None:
+                candidate["speech_style"] = _sanitize_multiline(speech_style, MAX_SPEECH_STYLE_LEN)
+            if emotional_pattern is not None:
+                candidate["emotional_pattern"] = _sanitize_multiline(
+                    emotional_pattern, MAX_EMOTIONAL_PATTERN_LEN,
+                )
             if relationship is not None:
                 candidate["relationship"] = _sanitize_multiline(relationship, MAX_RELATIONSHIP_LEN)
             if principles is not None:

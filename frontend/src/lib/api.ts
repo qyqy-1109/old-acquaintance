@@ -44,12 +44,17 @@ export interface KernelSnapshot {
   user_call_me: string;
   core: string;
   relationship: string;
+  life_notes?: string;
+  speech_style?: string;
+  emotional_pattern?: string;
   principles: string[];
   voice_samples: VoiceSample[];
   greeting: string;
   has_avatar: boolean;
   updated_at: number;
 }
+
+export type Kernel = KernelSnapshot;
 
 export type KernelUpdatePayload = Partial<
   Pick<
@@ -59,11 +64,20 @@ export type KernelUpdatePayload = Partial<
     | "user_call_me"
     | "core"
     | "relationship"
+    | "life_notes"
+    | "speech_style"
+    | "emotional_pattern"
     | "principles"
     | "voice_samples"
     | "greeting"
   >
 >;
+
+export type KernelUpdate = KernelUpdatePayload;
+
+export type KernelDraft = Partial<KernelSnapshot>;
+
+export type KernelParseMode = "parse" | "expand";
 
 export interface OpenLoopItem {
   id: number;
@@ -323,10 +337,10 @@ export class ApiClient {
   updateKernel(payload: KernelUpdatePayload) {
     return this.json<KernelSnapshot>("/api/kernel", { method: "PUT", body: payload });
   }
-  parseKernelCard(rawText: string) {
-    return this.json<{ draft: Partial<KernelSnapshot>; source: "json" | "llm" }>("/api/kernel/parse", {
+  parseKernelCard(rawText: string, mode: KernelParseMode = "parse") {
+    return this.json<{ draft: KernelDraft; source: "json" | "llm" }>("/api/kernel/parse", {
       method: "POST",
-      body: { raw_text: rawText },
+      body: { raw_text: rawText, mode },
     });
   }
   clearChat() {
