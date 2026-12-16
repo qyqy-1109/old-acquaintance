@@ -2,18 +2,19 @@
 
 ## 2.1.0
 
-### 角色陪伴与自然入戏（去客服味、零加表）
+### 单主角深描「沈知微」与按需生活世界书（去客服味、零状态机、真减法）
 
-- **轻量角色卡（`kernel.json`）**：向后兼容扩展双向称呼（`call_user` / `user_call_me`）、关系与相处感（`relationship`）、0~4 组对话示例 few-shot（`voice_samples`）与开场白（`greeting`），人物底色上限对齐至 `1000` 字；内置 4 套成年亲密伴侣预设，并支持 `POST /api/kernel/parse` 本地零延迟解析扁平 JSON / SillyTavern V2 或调现有模型一键整理自由文本。
-- **自然 Prompt、时间差与注入边界**：撤掉公文式防御说教与「用户/助手」摘要腔，补充距上次聊天的时间差、相对日期锚点与默认角色扮演采样参数（`WB_CHAT_TEMPERATURE=0.88` / `WB_CHAT_TOP_P=0.92`）；动态回忆块统一包裹在 `<memory_context>` 数据围栏内，工具返回标记 `_data_only` 数据属性，外部网页/视频字段清洗防二次注入。
-- **按需工具门控与执行白名单**：闲聊不再盲目挂载视觉工具（`view_image` / `watch_video` 按附件/链接动态开放），`ToolRegistry.execute_batch` 同步校验 `allowed_tools` 防止模型幻觉越权调用；保留真实视频/链接失败原因与 SSRF 拦截细节。
-- **单时间线检索归属与健康底线**：`recall_memory` 与 `/api/search` 默认限定在当前主时间线检索（不再串出不可见的旧多会话幽灵消息）；角色默认底色与后台提炼规则明确成年平等与不越界边界。
+- **唯一深描主角与内核扩展（`kernel.json`）**：默认内核聚焦单一主角**沈知微**（25 岁独居自由绘本插画师，称呼留空默认叫「你」），向后兼容新增 `life_notes`（日常作息与怪癖）、`speech_style`（打字节奏、口癖与禁用词）、`emotional_pattern`（真实雷点与软肋）三个可选深描字段（空字段零字数渲染）；彻底撤除前端多预设选单墙（`KERNEL_PRESETS`），改由后端 `app/domain/kernel.py` 与 `app/domain/world.py` 作为唯一真源。
+- **12 条互文生活世界书（`world_entries`）**：内置沈知微 12 处零误伤生活切片（北向画室、洗笔水乌龙、编辑老陈、发小许安、馄饨摊阿婆、三花猫芝麻、老家父母、辞掉设计公司、个人小画集、凌晨改稿卡壳、雨天旧书店、睡前收笔报备）；平时 0 Token 零打扰，聊到精准实体或二轮代词追问时静默唤醒，并提示模型顺口带过不背设定；新增 `POST /api/world/seed` 一键幂等载入与首轮真实对话惰性载入（不破坏空账号旧数据认领）。
+- **防串台常驻示范与反代/中转兼容**：将 `voice_samples` 从裸对话历史迁入 System Prompt 常驻示范区，根治示范内容串台与聊满 3 轮语感蒸发；将成年边界移至尾部收口；后台 `MemoryExtractor` 同步捕捉双方近况与小计划；主对话新增温和 `presence_penalty=0.35 / frequency_penalty=0.25` 及自动降级；新增 `WB_SYSTEM_IN_USER` 开关（无演戏元指令折入首条 User 消息）兼容会静默吞掉 `role: "system"` 的中转反代；`POST /api/kernel/parse` 支持 `mode: "parse" | "expand"`（支持粘贴 SillyTavern JSON 或几句话 AI 扩写）。
+- **按需工具门控与单时间线隔离**：闲聊不盲目挂载视觉工具（`view_image` / `watch_video` 按附件/链接动态开放），`ToolRegistry.execute_batch` 强校验 `allowed_tools` 白名单；`recall_memory` 与 `/api/search` 严格限定在当前主时间线检索。
 
-### Plan E 亲密单时间线前端重塑
+### Plan E 手机端微信级适配、PWA 与局域网安全访问
 
-- **前台零工单味**：保留「晴日青釉 · 杏花暖玉」玻璃质感、两段式「推窗见光」开屏与单弹簧灵动岛；撤掉前台「新建/切换会话」与输入栏「反馈留证」，补齐角色头像气泡、微信式日期分隔线、温柔开场白与极轻自然工具脚注。
-- **三视图与后台收纳**：导航收敛为「聊天 / 回忆（惦记的事 + 她记得的你 + 共同小本本）/ 她」；模型配置、离线体检、四层健康、ZIP 备份、旧多会话存档管理、反馈与退出登录统一收拢至二级设置抽屉。
-- **质量与版本对齐**：`/api/healthz` 升级至 `version: "2.1"`，新增 `tests/test_v2_character_roleplay.py` 与 `frontend/tests/v21-intimate.test.mjs` 并全部接入 CI。
+- **零遮挡手机聊天与流式加固**：桌面端保留悬浮玻璃侧栏，手机端切换为底部贴合导航栏；聊天输入栏改为零遮挡 Flex 纵向停靠布局，配合 `interactive-widget=resizes-content`、软键盘基线高度检测与 `ResizeObserver` 自动滚底解决 Android/iOS 软键盘遮挡气泡；隔离移动端音频播放与 SSE 取消读取异常防止误报断联，补齐纯 HTTP 局域网剪贴板 `execCommand` 兜底。
+- **PWA 与一键局域网启动**：新增 `/manifest.webmanifest` 与纯标准库 180×180 `/apple-touch-icon.png`；`web.py --lan` 与 `启动旧识（手机局域网）.bat` 自动监听 `0.0.0.0`、强制开启 `WB_AUTH_REQUIRED=1` 并打印局域网访问地址。
+- **三视图与防填表「她」页**：导航收敛为「聊天 / 回忆（惦记的事 + 她记得的你 + 共同小本本）/ 她」；「她」页首屏仅展示专属档案与「她的生活世界」入口卡，共创/导入与 6 组细节工坊默认折叠；工程设置、离线体检、四层健康、ZIP 备份、旧多会话存档管理统一收拢至二级设置抽屉。
+- **质量与版本对齐**：`/api/healthz` 升级至 `version: "2.1"`，全量离线测试覆盖 16 套 Python 套件与 42 项 Node 前端单测。
 
 ---
 
