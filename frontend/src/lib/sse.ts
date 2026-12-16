@@ -17,7 +17,7 @@ export async function readEvents(
   onEvent: (ev: StreamEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  if (!response.body) throw new Error("浏览器未提供流式回复，请刷新后重试。");
+  if (!response) throw new Error("浏览器未收到回复响应，请重试。");
   let complete = false;
   let failure = "";
 
@@ -25,7 +25,9 @@ export async function readEvents(
     onEvent(message) {
       let event: StreamEvent;
       try {
-        event = JSON.parse(message.data) as StreamEvent;
+        const parsed = JSON.parse(message?.data ?? "");
+        if (!parsed || typeof parsed !== "object") return;
+        event = parsed as StreamEvent;
       } catch {
         throw new Error("回复数据无法解析，请重试。");
       }
@@ -35,20 +37,43 @@ export async function readEvents(
     },
   });
 
+  // 兼容少数移动端 WebView / 浏览器不提供 ReadableStream.getReader 的情况：降级整包读取
+  if (!response.body || typeof response.body.getReader !== "function") {
+    if (typeof response.text === "function") {
+      const fullText = await response.text();
+      if (signal?.aborted) throw new DOMException("Request aborted", "AbortError");
+      parser.feed(fullText);
+      if (failure) throw new Error(failure);
+      if (!complete) throw new Error("回复连接已中断，已收到的内容保留在对话中。");
+      return;
+    }
+    throw new Error("浏览器未提供流式回复，请刷新后重试。");
+  }
+
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   try {
     while (true) {
       if (signal?.aborted) throw new DOMException("Request aborted", "AbortError");
-      const { value, done } = await reader.read();
-      if (done) break;
-      parser.feed(decoder.decode(value, { stream: true }));
+      const chunk = await reader.read();
+      if (!chunk || chunk.done) break;
+      if (chunk.value) {
+        parser.feed(decoder.decode(chunk.value, { stream: true }));
+      }
     }
     parser.feed(decoder.decode());
     if (failure) throw new Error(failure);
     if (!complete) throw new Error("回复连接已中断，已收到的内容保留在对话中。");
   } finally {
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
+    try {
+      await Promise.resolve(reader.cancel?.()).catch(() => {});
+    } catch {
+      /* ignore */
+    }
+    try {
+      reader.releaseLock?.();
+    } catch {
+      /* ignore */
+    }
   }
 }

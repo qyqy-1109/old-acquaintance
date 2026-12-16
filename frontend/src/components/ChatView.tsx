@@ -131,11 +131,27 @@ export function ChatView({
   }, [messages, sending]);
 
   useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let prevHeight = el.clientHeight;
+    const ro = new ResizeObserver(() => {
+      const nextHeight = el.clientHeight;
+      // 软键盘弹出导致对话可视区变矮时，立即保持贴底，绝不让键盘遮住最新气泡
+      if (nextHeight < prevHeight && nearBottomRef.current) {
+        el.scrollTop = el.scrollHeight;
+      }
+      prevHeight = nextHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
     if (!keyboardOpen || !nearBottomRef.current) return;
     const el = scrollRef.current;
     if (!el) return;
     const raf = window.requestAnimationFrame(() => {
-      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      el.scrollTop = el.scrollHeight;
     });
     return () => window.cancelAnimationFrame(raf);
   }, [keyboardOpen]);
@@ -250,14 +266,12 @@ export function ChatView({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      {/* 微信式单时间线主滚动区：大留白与暖玉呼吸感 */}
+      {/* 微信式单时间线主滚动区：真实 Flex 弹性区，严格位于输入栏上方，永不被输入栏或软键盘遮挡 */}
       <div
         ref={scrollRef}
         onScroll={handleScroll}
         onClick={() => setActiveMsgId(null)}
-        className={`touch-scroll min-h-0 flex-1 overflow-y-auto px-3.5 pt-[calc(4.75rem+env(safe-area-inset-top))] sm:px-6 md:px-8 md:pt-20 md:pb-36 md:pl-24 ${
-          keyboardOpen ? "pb-24" : "pb-[calc(11.5rem+env(safe-area-inset-bottom))]"
-        }`}
+        className="touch-scroll min-h-0 flex-1 overflow-y-auto px-3.5 pt-[calc(4.75rem+env(safe-area-inset-top))] pb-4 sm:px-6 md:px-8 md:pt-20 md:pb-6 md:pl-24"
         role="log"
         aria-label="聊天记录"
       >
@@ -567,17 +581,17 @@ export function ChatView({
         </div>
       </div>
 
-      {/* 底部悬浮液态玻璃胶囊输入栏（去工具化，软键盘弹出时紧贴键盘） */}
+      {/* 底部液态玻璃胶囊输入栏：纳入 Flex 底部槽位，弹软键盘时与对话区同步收缩，彻底告别遮挡 */}
       <div
-        className={`pointer-events-none fixed inset-x-0 z-20 px-3.5 transition-[bottom] duration-200 ease-out sm:px-6 md:bottom-6 md:px-8 md:pl-24 ${
-          keyboardOpen ? "bottom-2.5" : "bottom-[calc(76px+env(safe-area-inset-bottom))]"
+        className={`relative z-20 shrink-0 px-3.5 pt-2 transition-[padding] duration-200 ease-out sm:px-6 md:px-8 md:pb-6 md:pl-24 ${
+          keyboardOpen ? "pb-2.5" : "pb-[calc(76px+env(safe-area-inset-bottom))]"
         }`}
       >
         <motion.div
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.42, delay: 0.14, ease: [0.23, 1, 0.32, 1] }}
-          className="pointer-events-auto mx-auto w-full max-w-[720px]"
+          className="relative mx-auto w-full max-w-[720px]"
         >
           {/* 向上滚动时浮现的轻盈「回到底部」胶囊 */}
           <AnimatePresence>
@@ -587,13 +601,13 @@ export function ChatView({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 6 }}
                 transition={{ duration: 0.18, ease: [0.23, 1, 0.32, 1] }}
-                className="mb-2.5 flex justify-center"
+                className="pointer-events-none absolute inset-x-0 -top-11 flex justify-center"
               >
                 <button
                   type="button"
                   onClick={scrollToBottom}
                   aria-label="回到底部"
-                  className="pressable glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-ink hover:border-celadon/40 hover:text-celadon-deep"
+                  className="pointer-events-auto pressable glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-ink hover:border-celadon/40 hover:text-celadon-deep"
                 >
                   <ArrowDown className="size-3.5 text-celadon" />
                   <span>回到最新消息</span>
@@ -694,6 +708,15 @@ export function ChatView({
               value={draft}
               disabled={demo}
               enterKeyHint="send"
+              onFocus={() => {
+                if (nearBottomRef.current && scrollRef.current) {
+                  window.setTimeout(() => {
+                    if (scrollRef.current && nearBottomRef.current) {
+                      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+                    }
+                  }, 180);
+                }
+              }}
               onChange={e => { onDraftChange(e.target.value); autoResize(e.target); }}
               onPaste={handlePaste}
               onKeyDown={e => {

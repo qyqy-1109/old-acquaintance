@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ApiClient } from "../src/lib/api.ts";
 import { computeKeyboardState } from "../src/lib/useMobileKeyboard.ts";
+import { readEvents } from "../src/lib/sse.ts";
 import {
   KERNEL_PRESETS,
   LIMITS,
@@ -159,9 +160,32 @@ test("computeKeyboardState distinguishes soft keyboard from browser address bar"
     keyboardInset: 320,
   });
 
+  // Android resizes-content：innerHeight 与 visualHeight 同步缩小，靠 baselineHeight 识别软键盘
+  assert.deepEqual(computeKeyboardState(520, 520, 0, 844), {
+    keyboardOpen: true,
+    keyboardInset: 324,
+  });
+
   // 负差值兜底归零
   assert.deepEqual(computeKeyboardState(800, 820, 0), {
     keyboardOpen: false,
     keyboardInset: 0,
   });
+});
+
+test("readEvents falls back to response.text() when ReadableStream getReader is unavailable", async () => {
+  const received = [];
+  const fakeResponse = {
+    body: null,
+    async text() {
+      return (
+        'data: {"type":"delta","text":"在呢"}\n\n' +
+        'data: {"type":"done","memory_note":"ok"}\n\n'
+      );
+    },
+  };
+  await readEvents(fakeResponse, ev => received.push(ev));
+  assert.equal(received.length, 2);
+  assert.equal(received[0].text, "在呢");
+  assert.equal(received[1].type, "done");
 });

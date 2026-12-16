@@ -1,4 +1,4 @@
-/** 流式 MP3 播放器：MSE 边收边播 + Blob 兜底。 */
+/** 流式 MP3 播放器：MSE 边收边播 + Blob 兜底（全面容错，绝不向对话流抛异常）。 */
 
 const MIME = "audio/mpeg";
 
@@ -7,6 +7,18 @@ function b64ToBytes(b64: string): Uint8Array {
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
+}
+
+function safePlay(el: HTMLAudioElement | null, onBlocked?: () => void) {
+  if (!el || typeof el.play !== "function") return;
+  try {
+    const ret = el.play();
+    if (ret && typeof ret.catch === "function") {
+      ret.catch(() => onBlocked?.());
+    }
+  } catch {
+    onBlocked?.();
+  }
 }
 
 export class AudioPlayer {
@@ -29,10 +41,15 @@ export class AudioPlayer {
     this.queue = [];
     this.chunks = [];
     this.ended = false;
-    this.useFallback = !("MediaSource" in globalThis && MediaSource.isTypeSupported(MIME));
+    const msCtor = (globalThis as { MediaSource?: typeof MediaSource }).MediaSource;
+    const mseSupported =
+      typeof msCtor === "function" &&
+      typeof msCtor.isTypeSupported === "function" &&
+      msCtor.isTypeSupported(MIME);
+    this.useFallback = !mseSupported;
     if (!this.useFallback) {
       try {
-        this.source = new MediaSource();
+        this.source = new msCtor!();
         this.url = URL.createObjectURL(this.source);
         this.audio = new Audio(this.url);
         this.source.addEventListener("sourceopen", () => {
@@ -45,7 +62,7 @@ export class AudioPlayer {
             this.switchToFallback();
           }
         });
-        this.audio.play().catch(() => this.onBlocked());
+        safePlay(this.audio, this.onBlocked);
       } catch {
         this.switchToFallback();
       }
@@ -53,7 +70,13 @@ export class AudioPlayer {
   }
 
   pushBase64(b64: string) {
-    const bytes = b64ToBytes(b64);
+    if (!b64) return;
+    let bytes: Uint8Array;
+    try {
+      bytes = b64ToBytes(b64);
+    } catch {
+      return;
+    }
     this.chunks.push(bytes);
     if (this.useFallback) return;
     this.queue.push(bytes);
@@ -70,16 +93,24 @@ export class AudioPlayer {
   }
 
   unlock() {
-    this.audio?.play().catch(() => {});
+    safePlay(this.audio);
   }
 
   stop() {
     if (this.audio) {
-      this.audio.pause();
+      try {
+        this.audio.pause();
+      } catch {
+        /* ignore */
+      }
       this.audio = null;
     }
     if (this.url) {
-      URL.revokeObjectURL(this.url);
+      try {
+        URL.revokeObjectURL(this.url);
+      } catch {
+        /* ignore */
+      }
       this.url = null;
     }
     this.source = null;
@@ -116,10 +147,14 @@ export class AudioPlayer {
 
   private playFallback() {
     if (!this.chunks.length) return;
-    if (this.url) URL.revokeObjectURL(this.url);
-    const blob = new Blob(this.chunks as unknown as BlobPart[], { type: MIME });
-    this.url = URL.createObjectURL(blob);
-    this.audio = new Audio(this.url);
-    this.audio.play().catch(() => this.onBlocked());
+    try {
+      if (this.url) URL.revokeObjectURL(this.url);
+      const blob = new Blob(this.chunks as unknown as BlobPart[], { type: MIME });
+      this.url = URL.createObjectURL(blob);
+      this.audio = new Audio(this.url);
+      safePlay(this.audio, this.onBlocked);
+    } catch {
+      /* ignore */
+    }
   }
 }

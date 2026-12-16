@@ -238,7 +238,7 @@ export class ApiClient {
       let msg = "登录状态已失效，请重新登录。";
       try {
         const d = await res.json();
-        if (typeof d.detail === "string") msg = d.detail;
+        if (d && typeof d.detail === "string") msg = d.detail;
       } catch { /* ignore */ }
       throw new ApiError(msg, 401);
     }
@@ -246,8 +246,8 @@ export class ApiClient {
       let msg = `请求失败（HTTP ${res.status}）`;
       try {
         const d = await res.json();
-        if (typeof d.detail === "string") msg = d.detail;
-        else if (typeof d.message === "string") msg = d.message;
+        if (d && typeof d.detail === "string") msg = d.detail;
+        else if (d && typeof d.message === "string") msg = d.message;
       } catch { /* ignore */ }
       throw new ApiError(msg, res.status);
     }

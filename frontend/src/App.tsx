@@ -510,6 +510,7 @@ export function App() {
     abortRef.current = ac;
 
     let audioStarted = false;
+    let receivedDone = false;
     const splitter = new BubbleSplitter({
       onMessage(chunk, index) {
         setMessages(prev =>
@@ -565,6 +566,7 @@ export function App() {
           } else if (ev.type === "bubble_break") {
             splitter.breakBubble();
           } else if (ev.type === "done") {
+            receivedDone = true;
             splitter.end();
             if (ev.tools?.length) {
               setMessages(prev =>
@@ -574,13 +576,21 @@ export function App() {
             // 流式结束后静默回归 idle，绝不推送「对话已保存」等系统落库提示
             flashIsland({ mode: "idle", label: kernelNameRef.current });
           } else if (ev.type === "audio" && ev.wav_b64 && ttsEnabled) {
-            if (!audioStarted) {
-              audioStarted = true;
-              audio.reset();
+            try {
+              if (!audioStarted) {
+                audioStarted = true;
+                audio.reset();
+              }
+              audio.pushBase64(ev.wav_b64);
+            } catch {
+              /* 移动端音频播放异常绝不中断文字对话 */
             }
-            audio.pushBase64(ev.wav_b64);
           } else if (ev.type === "audio_end" && audioStarted) {
-            audio.end();
+            try {
+              audio.end();
+            } catch {
+              /* ignore */
+            }
           }
         },
         ac.signal,
@@ -635,6 +645,10 @@ export function App() {
             .filter(m => !(m.id === botId && m.bubbles.every(b => !b.trim()))),
         );
         flashIsland({ mode: "idle", label: kernelNameRef.current });
+      } else if (receivedDone) {
+        // 文本回复已完整收到并落库，后续音频或连接尾声波动不误报断线
+        splitter.end();
+        flashIsland({ mode: "idle", label: kernelNameRef.current });
       } else {
         const msg = err instanceof Error ? err.message : "发送失败";
         flashIsland({ mode: "error", label: "刚刚断线了" }, 2600);
@@ -658,10 +672,22 @@ export function App() {
 
   async function handleCopyText(text: string): Promise<boolean> {
     try {
-      if (!navigator.clipboard?.writeText) {
-        throw new Error("剪贴板不可用");
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        notify("已复制到剪贴板", "ok");
+        return true;
       }
-      await navigator.clipboard.writeText(text);
+      // 局域网非 HTTPS 下 navigator.clipboard 不可用，降级用隐藏 textarea 复制
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const copied = document.execCommand("copy");
+      document.body.removeChild(ta);
+      if (!copied) throw new Error("copy failed");
       notify("已复制到剪贴板", "ok");
       return true;
     } catch {
