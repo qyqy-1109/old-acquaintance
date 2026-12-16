@@ -57,7 +57,7 @@ export function MemoryView({
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.34, ease: [0.23, 1, 0.32, 1] }}
-      className="h-full overflow-y-auto px-4 pt-20 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:px-8 md:pb-24 md:pl-28"
+      className="touch-scroll h-full overflow-y-auto px-4 pt-[calc(4.75rem+env(safe-area-inset-top))] pb-[calc(6.25rem+env(safe-area-inset-bottom))] sm:px-8 md:pt-20 md:pb-12 md:pl-28"
     >
       <div className="mx-auto max-w-4xl space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -70,7 +70,7 @@ export function MemoryView({
         </div>
 
         {/* Plan E 滑动分段胶囊 */}
-        <div className="glass-pill inline-flex flex-wrap items-center gap-1 rounded-full p-1.5">
+        <div className="glass-pill inline-flex max-w-full flex-wrap items-center gap-1 rounded-full p-1.5">
           {MEMORY_TABS.map(({ id, label, Icon }) => {
             const active = tab === id;
             const count =
@@ -80,7 +80,7 @@ export function MemoryView({
                 key={id}
                 type="button"
                 onClick={() => setTab(id)}
-                className={`pressable relative inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs transition-colors ${
+                className={`pressable relative inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs transition-colors sm:px-4 ${
                   active ? "font-medium text-celadon-deep" : "text-muted hover:text-ink"
                 }`}
               >
@@ -111,7 +111,7 @@ export function MemoryView({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
-              className="glass-pill flex flex-col rounded-3xl p-6"
+              className="glass-pill flex flex-col rounded-3xl p-4.5 sm:p-6"
             >
               <div className="flex items-center justify-between">
                 <div>
@@ -234,7 +234,7 @@ export function MemoryView({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
-              className="glass-pill flex flex-col rounded-3xl p-6"
+              className="glass-pill flex flex-col rounded-3xl p-4.5 sm:p-6"
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -270,7 +270,7 @@ export function MemoryView({
                 </div>
               </div>
 
-              <div className="mt-5 max-h-[460px] divide-y divide-line overflow-y-auto pr-1">
+              <div className="touch-scroll mt-5 max-h-[460px] divide-y divide-line overflow-y-auto pr-1">
                 {memories.length === 0 ? (
                   <p className="py-12 text-center text-xs text-faint">
                     这里还空着呢，多和她聊聊天，关于你的小事就会慢慢记下来。
@@ -338,7 +338,7 @@ export function MemoryView({
                   onChange={e => setMemText(e.target.value)}
                   maxLength={LIMITS.memoryText}
                   placeholder="想让她记住的一件生活小事，或一个小约定…"
-                  className="min-w-0 flex-1 rounded-xl border border-line bg-white/75 px-3.5 py-2.5 text-xs text-ink focus:border-celadon/50 disabled:opacity-60"
+                  className="w-full min-w-0 rounded-xl border border-line bg-white/75 px-3.5 py-2.5 text-xs text-ink focus:border-celadon/50 disabled:opacity-60 sm:w-auto sm:flex-1"
                 />
                 <select
                   aria-label="回忆分类"

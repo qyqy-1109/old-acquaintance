@@ -731,6 +731,63 @@ class V21ReviewHardeningTests(unittest.TestCase):
             self.assertTrue(all(m["role"] != "system" for m in seen_bg[0]))
             self.assertIn("返回JSON", seen_bg[0][0]["content"])
 
+    def test_pwa_manifest_and_apple_touch_icon_png(self):
+        import struct
+
+        with TestClient(app) as client:
+            manifest_resp = client.get("/manifest.webmanifest")
+            self.assertEqual(manifest_resp.status_code, 200)
+            self.assertIn("application/manifest+json", manifest_resp.headers.get("content-type", ""))
+            self.assertEqual(manifest_resp.headers.get("cache-control"), "no-cache")
+            manifest = manifest_resp.json()
+            self.assertEqual(manifest.get("display"), "standalone")
+            self.assertEqual(manifest.get("start_url"), "/")
+            icon_srcs = [item.get("src") for item in manifest.get("icons", [])]
+            self.assertIn("/apple-touch-icon.png", icon_srcs)
+
+            icon_resp = client.get("/apple-touch-icon.png")
+            self.assertEqual(icon_resp.status_code, 200)
+            self.assertEqual(icon_resp.headers.get("content-type"), "image/png")
+            self.assertEqual(icon_resp.headers.get("cache-control"), "public, max-age=86400")
+            png = icon_resp.content
+            self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertEqual(png[12:16], b"IHDR")
+            width, height = struct.unpack(">II", png[16:24])
+            self.assertEqual((width, height), (180, 180))
+
+    def test_web_detect_lan_ips_filters_loopback_and_link_local(self):
+        import socket
+        import web
+
+        class _FakeSock:
+            def __init__(self, ip: str):
+                self._ip = ip
+
+            def connect(self, addr):
+                return None
+
+            def getsockname(self):
+                return (self._ip, 0)
+
+            def close(self):
+                return None
+
+        sock_returns = iter([_FakeSock("192.168.1.42"), _FakeSock("169.254.12.34")])
+        fake_addrinfo = [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("169.254.88.99", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("0.0.0.0", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.42", 0)),
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.18", 0)),
+        ]
+
+        with patch.object(web.socket, "socket", side_effect=lambda *a, **kw: next(sock_returns)), \
+             patch.object(web.socket, "gethostname", return_value="test-host"), \
+             patch.object(web.socket, "getaddrinfo", return_value=fake_addrinfo):
+            ips = web._detect_lan_ips()
+
+        self.assertEqual(ips, ["192.168.1.42", "10.0.0.18"])
+
 
 if __name__ == "__main__":
     unittest.main()

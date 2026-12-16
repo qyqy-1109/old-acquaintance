@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ApiClient } from "../src/lib/api.ts";
+import { computeKeyboardState } from "../src/lib/useMobileKeyboard.ts";
 import {
   KERNEL_PRESETS,
   LIMITS,
@@ -127,4 +128,40 @@ test("WeChat-style timestamp divider and formatting rules", () => {
   assert.equal(formatChatTimestamp(today1520, now), "今天 15:20");
   assert.equal(formatChatTimestamp(yesterday2240, now), "昨天 22:40");
   assert.equal(formatChatTimestamp(dec12, now), "12月12日 19:05");
+});
+
+test("computeKeyboardState distinguishes soft keyboard from browser address bar", () => {
+  // 无遮挡：普通视口
+  assert.deepEqual(computeKeyboardState(844, 844, 0), {
+    keyboardOpen: false,
+    keyboardInset: 0,
+  });
+
+  // 地址栏收起/展开（~60px）及临界值 110px 不应误判为软键盘
+  assert.deepEqual(computeKeyboardState(844, 784, 0), {
+    keyboardOpen: false,
+    keyboardInset: 60,
+  });
+  assert.deepEqual(computeKeyboardState(844, 734, 0), {
+    keyboardOpen: false,
+    keyboardInset: 110,
+  });
+
+  // 软键盘弹出（> 110px）准确识别
+  assert.deepEqual(computeKeyboardState(844, 520, 0), {
+    keyboardOpen: true,
+    keyboardInset: 324,
+  });
+
+  // 考虑 iOS visualViewport.offsetTop 偏移
+  assert.deepEqual(computeKeyboardState(844, 500, 24), {
+    keyboardOpen: true,
+    keyboardInset: 320,
+  });
+
+  // 负差值兜底归零
+  assert.deepEqual(computeKeyboardState(800, 820, 0), {
+    keyboardOpen: false,
+    keyboardInset: 0,
+  });
 });

@@ -121,13 +121,13 @@ export function AuthEntry({
   }
 
   return (
-    <div className="sunlit-canvas relative flex h-full w-full items-start justify-center overflow-y-auto px-4 py-12 sm:items-center">
+    <div className="sunlit-canvas touch-scroll relative flex h-full w-full items-start justify-center overflow-y-auto px-4 pt-[calc(4.25rem+env(safe-area-inset-top))] pb-[calc(2rem+env(safe-area-inset-bottom))] sm:items-center sm:py-12">
       {/* 右上角：重放推窗见光开屏 */}
       <button
         type="button"
         onClick={onReplaySplash}
         aria-label="重放推窗见光开屏动画"
-        className="pressable glass-pill fixed top-5 right-5 z-20 inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs text-muted hover:text-ink"
+        className="pressable glass-pill fixed top-[calc(0.75rem+env(safe-area-inset-top))] right-4 z-20 inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs text-muted hover:text-ink sm:top-5 sm:right-5"
         title="重放「推窗见光」开屏动画"
       >
         <Sun className="size-3.5 text-apricot-deep" />
@@ -138,7 +138,7 @@ export function AuthEntry({
         initial={{ opacity: 0, y: 14, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.42, ease: [0.23, 1, 0.32, 1] }}
-        className="glass-pill relative z-10 my-auto w-full max-w-[460px] rounded-[32px] p-7 sm:p-9"
+        className="glass-pill relative z-10 my-auto w-full max-w-[460px] rounded-[28px] p-6 sm:rounded-[32px] sm:p-9"
       >
         {/* 顶部标题 */}
         <div className="text-center">
@@ -202,7 +202,7 @@ export function AuthEntry({
                 />
               </label>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <label className="block text-xs text-muted">
                   Base URL
                   <input
@@ -233,7 +233,7 @@ export function AuthEntry({
                     placeholder="必填：Embedding 向量服务 API Key"
                     className="w-full rounded-xl border border-line bg-white/85 px-3 py-2 text-xs text-ink"
                   />
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <input
                       value={embedBaseUrl}
                       onChange={e => setEmbedBaseUrl(e.target.value)}

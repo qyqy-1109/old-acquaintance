@@ -8,6 +8,7 @@ interface FloatingNavProps {
   loopsCount: number;
   avatarSrc?: string;
   kernelName?: string;
+  hiddenOnMobile?: boolean;
   onSelect: (view: ViewId) => void;
 }
 
@@ -22,6 +23,7 @@ export function FloatingNav({
   loopsCount,
   avatarSrc = "",
   kernelName = "她",
+  hiddenOnMobile = false,
   onSelect,
 }: FloatingNavProps) {
   function renderIcon(id: ViewId, Icon: typeof MessageCircle, isActive: boolean, compact = false) {
@@ -89,10 +91,15 @@ export function FloatingNav({
         </nav>
       </motion.aside>
 
-      {/* 移动端：底部极简 3-Tab 悬浮玻璃胶囊 */}
+      {/* 移动端：底部极简 3-Tab 悬浮玻璃胶囊（软键盘弹出时平滑下沉藏起） */}
       <nav
         aria-label="主导航"
-        className="glass-pill fixed right-4 bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-4 z-20 flex items-center justify-around rounded-full px-2 py-1.5 md:hidden"
+        aria-hidden={hiddenOnMobile || undefined}
+        className={`glass-pill fixed inset-x-4 bottom-[calc(0.6rem+env(safe-area-inset-bottom))] z-20 flex items-center justify-around gap-1 rounded-full px-2 py-1.5 transition-[transform,opacity] duration-200 ease-out md:hidden ${
+          hiddenOnMobile
+            ? "pointer-events-none translate-y-24 opacity-0"
+            : "translate-y-0 opacity-100"
+        }`}
       >
         {ITEMS.map(({ id, label, Icon }) => {
           const isActive = active === id;
@@ -101,9 +108,10 @@ export function FloatingNav({
               key={id}
               type="button"
               data-view={id}
+              tabIndex={hiddenOnMobile ? -1 : 0}
               aria-current={isActive ? "page" : undefined}
               onClick={() => onSelect(id)}
-              className={`pressable relative flex items-center gap-1.5 rounded-full px-4 py-2 text-xs ${
+              className={`pressable relative flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-full px-3 text-xs ${
                 isActive ? "bg-celadon-soft font-medium text-celadon-deep" : "text-muted"
               }`}
             >

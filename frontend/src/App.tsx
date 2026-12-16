@@ -13,6 +13,7 @@ import {
 import { readEvents } from "@/lib/sse";
 import { BubbleSplitter, MARK } from "@/lib/bubbles";
 import { AudioPlayer } from "@/lib/audio";
+import { useMobileKeyboard } from "@/lib/useMobileKeyboard";
 import { KERNEL_PRESETS, LIMITS, inferToolFromLabel, toolRunningLabel } from "@/lib/labels";
 import { SplashWindow } from "@/components/SplashWindow";
 import { DynamicIsland, type IslandStatus } from "@/components/DynamicIsland";
@@ -188,6 +189,7 @@ export function App() {
   const [legacyAvailable, setLegacyAvailable] = useState(false);
   const [legacyOpen, setLegacyOpen] = useState(false);
   const [toast, setToast] = useState<ToastItem | null>(null);
+  const { keyboardOpen } = useMobileKeyboard();
 
   const abortRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -750,7 +752,7 @@ export function App() {
       </AnimatePresence>
 
       {booting && !authenticated ? (
-        <div className="sunlit-canvas flex min-h-screen items-center justify-center">
+        <div className="sunlit-canvas flex h-full w-full items-center justify-center">
           <p className="font-serif text-sm tracking-[0.2em] text-muted">推窗稍候…</p>
         </div>
       ) : !authenticated && !health ? (
@@ -802,7 +804,7 @@ export function App() {
           onNotify={(m, t) => notify(m, t)}
         />
       ) : (
-        <div className="sunlit-canvas relative h-screen w-screen overflow-hidden">
+        <div className="sunlit-canvas relative h-full w-full overflow-hidden">
           {/* 顶部中央单弹簧灵动岛 */}
           <DynamicIsland
             kernelName={kernelName}
@@ -821,6 +823,7 @@ export function App() {
             loopsCount={stateData?.open_loops.length || 0}
             avatarSrc={avatarSrc}
             kernelName={kernelName}
+            hiddenOnMobile={keyboardOpen}
             onSelect={next => {
               setView(next);
               if (next === "memory" && !demo) void loadMemories(memFilterRef.current);
@@ -843,6 +846,7 @@ export function App() {
                     messages={messages}
                     sending={sending}
                     demo={demo}
+                    keyboardOpen={keyboardOpen}
                     avatarSrc={avatarSrc}
                     kernelName={kernelName}
                     greeting={stateData?.kernel.greeting || ""}
@@ -1109,7 +1113,7 @@ export function App() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -6, scale: 0.98 }}
             transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
-            className="fixed top-16 left-1/2 z-50 -translate-x-1/2"
+            className="fixed top-[calc(3.75rem+env(safe-area-inset-top))] left-1/2 z-50 max-w-[calc(100vw-2rem)] -translate-x-1/2 md:top-16"
           >
             <button
               type="button"

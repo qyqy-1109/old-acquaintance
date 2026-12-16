@@ -123,6 +123,9 @@ export function DynamicIsland({
 
   function handleMouseLeave() {
     if (!isExpanded) return;
+    if (typeof window !== "undefined" && !window.matchMedia?.("(hover: hover)").matches) {
+      return;
+    }
     if (leaveTimerRef.current) window.clearTimeout(leaveTimerRef.current);
     leaveTimerRef.current = window.setTimeout(() => {
       setExpanded(false);
@@ -168,12 +171,12 @@ export function DynamicIsland({
   const dotGlow = status.mode === "error" ? "rgba(224,123,136,0.7)" : accent.glow;
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-4 z-30 flex justify-center px-4">
+    <div className="pointer-events-none fixed inset-x-0 top-[calc(0.75rem+env(safe-area-inset-top))] z-30 flex justify-center px-3 md:top-4 md:px-4">
       <div
         ref={islandRef}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
-        className="dynamic-island pointer-events-auto flex h-10 max-w-[calc(100vw-2rem)] items-center overflow-hidden rounded-full px-3 text-xs text-[#f6f3ec]"
+        className="dynamic-island pointer-events-auto flex h-10 max-w-[calc(100vw-1.5rem)] items-center overflow-hidden rounded-full px-3 text-xs text-[#f6f3ec]"
       >
         <button
           type="button"
@@ -230,7 +233,7 @@ export function DynamicIsland({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.2, ease: [0.23, 1, 0.32, 1] }}
-                className="flex max-w-[220px] items-center gap-1.5 whitespace-nowrap font-medium tracking-wide"
+                className="flex max-w-[168px] items-center gap-1.5 whitespace-nowrap font-medium tracking-wide sm:max-w-[220px]"
               >
                 {status.tool && <StatusIcon className="size-3.5 shrink-0" style={{ color: dotColor }} />}
                 <span className="truncate">{status.label}</span>
@@ -293,7 +296,7 @@ export function DynamicIsland({
                       ? { duration: 0.18, delay: 0.03 + idx * 0.015, ease: [0.23, 1, 0.32, 1] }
                       : { duration: 0.09, ease: "easeOut" }
                   }
-                  className={`pressable rounded-full p-1.5 text-white/75 hover:bg-white/14 ${act.hoverClass}`}
+                  className={`pressable flex size-8 items-center justify-center rounded-full text-white/75 hover:bg-white/14 md:size-auto md:p-1.5 ${act.hoverClass}`}
                   title={act.title}
                   aria-label={act.label}
                 >

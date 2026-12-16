@@ -33,9 +33,10 @@ def test_frontend_resources_are_served():
         parsed.feed(page.text)
         assert parsed.resources, "the page must load its scripts, styles and icon"
         for url in parsed.resources:
-            if url.startswith("/favicon.ico"):
+            if url.startswith(("/favicon.ico", "/manifest.webmanifest", "/apple-touch-icon.png")):
                 response = client.get(url)
-                assert response.status_code == 200
+                assert response.status_code == 200, f"{url}: {response.status_code}"
+                assert response.content, f"empty resource: {url}"
                 continue
             assert url.startswith("/static/"), f"unexpected external resource: {url}"
             response = client.get(url)

@@ -39,6 +39,7 @@ interface ChatViewProps {
   messages: DisplayMessage[];
   sending: boolean;
   demo: boolean;
+  keyboardOpen?: boolean;
   avatarSrc: string;
   kernelName: string;
   greeting?: string;
@@ -67,6 +68,7 @@ export function ChatView({
   messages,
   sending,
   demo,
+  keyboardOpen = false,
   avatarSrc,
   kernelName,
   greeting,
@@ -86,6 +88,7 @@ export function ChatView({
   const [dragging, setDragging] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [activeMsgId, setActiveMsgId] = useState<string | null>(null);
   const [openTraceIds, setOpenTraceIds] = useState<Record<string, boolean>>({});
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -126,6 +129,16 @@ export function ChatView({
       el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
     }
   }, [messages, sending]);
+
+  useEffect(() => {
+    if (!keyboardOpen || !nearBottomRef.current) return;
+    const el = scrollRef.current;
+    if (!el) return;
+    const raf = window.requestAnimationFrame(() => {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [keyboardOpen]);
 
   function handleScroll() {
     const el = scrollRef.current;
@@ -241,7 +254,10 @@ export function ChatView({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="min-h-0 flex-1 overflow-y-auto px-4 pt-20 pb-[calc(12rem+env(safe-area-inset-bottom))] sm:px-8 md:pb-36 md:pl-24"
+        onClick={() => setActiveMsgId(null)}
+        className={`touch-scroll min-h-0 flex-1 overflow-y-auto px-3.5 pt-[calc(4.75rem+env(safe-area-inset-top))] sm:px-6 md:px-8 md:pt-20 md:pb-36 md:pl-24 ${
+          keyboardOpen ? "pb-24" : "pb-[calc(11.5rem+env(safe-area-inset-bottom))]"
+        }`}
         role="log"
         aria-label="聊天记录"
       >
@@ -308,6 +324,7 @@ export function ChatView({
               const isUser = msg.role === "user";
               const fullText = msg.bubbles.filter(b => b.trim()).join("\n\n");
               const isCopied = copiedId === msg.id;
+              const isActionActive = activeMsgId === msg.id;
 
               const traceItems: Array<{ key: string; label: string; detail: string; color: string }> = [];
               for (const r of msg.recalled || []) {
@@ -356,35 +373,44 @@ export function ChatView({
                         transition={{ duration: 0.26, ease: [0.23, 1, 0.32, 1] }}
                         className={
                           isUser
-                            ? "flex max-w-[84%] justify-end sm:max-w-[78%]"
-                            : "flex w-full max-w-[90%] items-start gap-2.5 sm:max-w-[82%]"
+                            ? "flex max-w-[85%] justify-end sm:max-w-[78%]"
+                            : "flex w-full max-w-[92%] items-start gap-2.5 sm:max-w-[82%]"
                         }
                       >
                         {!isUser && (
                           bIdx === 0 ? (
                             <button
                               type="button"
-                              onClick={onOpenProfile}
+                              onClick={e => {
+                                e.stopPropagation();
+                                onOpenProfile();
+                              }}
                               title={`查看${displayName}的档案`}
                               aria-label={`查看${displayName}的档案`}
-                              className="pressable mt-0.5 flex size-[34px] shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/95 bg-gradient-to-br from-celadon-soft via-[#fffdf9] to-apricot-soft shadow-[0_6px_16px_-6px_rgba(46,115,100,0.3)]"
+                              className="pressable mt-0.5 flex size-[30px] shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/95 bg-gradient-to-br from-celadon-soft via-[#fffdf9] to-apricot-soft shadow-[0_6px_16px_-6px_rgba(46,115,100,0.3)] sm:size-[34px]"
                             >
                               {avatarSrc ? (
                                 <img src={avatarSrc} alt={displayName} className="h-full w-full object-cover" />
                               ) : (
-                                <span className="font-serif text-[14px] text-celadon-deep">{initialChar}</span>
+                                <span className="font-serif text-[13px] text-celadon-deep sm:text-[14px]">{initialChar}</span>
                               )}
                             </button>
                           ) : (
-                            <span className="w-[34px] shrink-0" aria-hidden="true" />
+                            <span className="w-[30px] shrink-0 sm:w-[34px]" aria-hidden="true" />
                           )
                         )}
 
                         <div
+                          onClick={e => {
+                            e.stopPropagation();
+                            if (!fullText) return;
+                            if (typeof window !== "undefined" && window.getSelection()?.toString()) return;
+                            setActiveMsgId(curr => (curr === msg.id ? null : msg.id));
+                          }}
                           className={
                             isUser
-                              ? "celadon-bubble rounded-[22px] rounded-br-[8px] px-4.5 py-3 text-[14.5px] leading-relaxed"
-                              : "glass-bubble rounded-[22px] rounded-tl-[8px] px-4.5 py-3 text-[14.5px] leading-[1.85] text-ink"
+                              ? "celadon-bubble rounded-[22px] rounded-br-[8px] px-4 py-2.5 text-[14.5px] leading-relaxed sm:px-4.5 sm:py-3"
+                              : "glass-bubble rounded-[22px] rounded-tl-[8px] px-4 py-2.5 text-[14.5px] leading-[1.85] text-ink sm:px-4.5 sm:py-3"
                           }
                         >
                           <div className="whitespace-pre-wrap break-words">
@@ -433,11 +459,14 @@ export function ChatView({
 
                     {/* 决策 2：极轻自然脚注（迷你彩色圆点 + 极淡一行人话，平时不抢戏，轻点展开核验） */}
                     {!isUser && traceItems.length > 0 && (
-                      <div className="max-w-[88%] pl-[44px]">
+                      <div className="max-w-[90%] pl-[40px] sm:max-w-[88%] sm:pl-[44px]">
                         <button
                           type="button"
                           aria-expanded={traceOpen}
-                          onClick={() => setOpenTraceIds(prev => ({ ...prev, [msg.id]: !prev[msg.id] }))}
+                          onClick={e => {
+                            e.stopPropagation();
+                            setOpenTraceIds(prev => ({ ...prev, [msg.id]: !prev[msg.id] }));
+                          }}
                           className="pressable inline-flex items-center gap-1.5 rounded-full py-0.5 text-[11px] text-faint/80 hover:text-muted"
                         >
                           <span className="flex items-center gap-1">
@@ -484,38 +513,48 @@ export function ChatView({
                       </div>
                     )}
 
-                    {/* 极轻悬浮操作：仅保留 复制 与 删掉 */}
+                    {/* 极轻操作行：桌面端 hover 显现，移动端轻点气泡呼出「复制 / 删掉」 */}
                     {fullText && (
                       <div
-                        className={`flex items-center gap-1 transition-opacity duration-150 ${
-                          isUser ? "px-1" : "pl-[44px]"
+                        className={`flex items-center gap-1.5 transition-opacity duration-150 ${
+                          isUser ? "px-1" : "pl-[40px] sm:pl-[44px]"
                         } ${
                           isCopied
                             ? "pointer-events-auto opacity-100"
-                            : "pointer-events-none opacity-0 group-hover/msg:pointer-events-auto group-hover/msg:opacity-100 group-focus-within/msg:pointer-events-auto group-focus-within/msg:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-75"
+                            : isActionActive
+                            ? "pointer-events-auto opacity-100 md:pointer-events-none md:opacity-0 md:group-hover/msg:pointer-events-auto md:group-hover/msg:opacity-100 md:group-focus-within/msg:pointer-events-auto md:group-focus-within/msg:opacity-100"
+                            : "pointer-events-none opacity-0 md:group-hover/msg:pointer-events-auto md:group-hover/msg:opacity-100 md:group-focus-within/msg:pointer-events-auto md:group-focus-within/msg:opacity-100"
                         }`}
                       >
                         <button
                           type="button"
-                          onClick={() => void handleCopyMessage(msg.id, fullText)}
-                          className={`pressable inline-flex items-center gap-1 rounded-full bg-white/85 px-2 py-1 text-[11px] shadow-xs ${
+                          onClick={e => {
+                            e.stopPropagation();
+                            void handleCopyMessage(msg.id, fullText);
+                          }}
+                          className={`pressable inline-flex items-center gap-1 rounded-full bg-white/90 px-2.5 py-1.5 text-[11px] shadow-xs md:bg-white/85 md:px-2 md:py-1 ${
                             isCopied ? "text-celadon-deep" : "text-faint hover:text-ink"
                           }`}
                           title={isCopied ? "已复制" : "复制"}
                           aria-label={isCopied ? "已复制消息" : "复制消息"}
                         >
                           {isCopied ? <Check className="size-3" /> : <Copy className="size-3" />}
-                          {isCopied && <span>已复制</span>}
+                          {isCopied ? <span>已复制</span> : <span className="md:hidden">复制</span>}
                         </button>
                         {!demo && typeof msg.seq === "number" && (
                           <button
                             type="button"
-                            onClick={() => onDeleteMessage(msg.seq!)}
-                            className="pressable rounded-full bg-white/85 p-1.5 text-faint shadow-xs hover:text-lotus-deep"
+                            onClick={e => {
+                              e.stopPropagation();
+                              setActiveMsgId(null);
+                              onDeleteMessage(msg.seq!);
+                            }}
+                            className="pressable inline-flex items-center gap-1 rounded-full bg-white/90 px-2.5 py-1.5 text-[11px] text-faint shadow-xs hover:text-lotus-deep md:bg-white/85 md:p-1.5"
                             title="删掉"
                             aria-label="删掉这条消息"
                           >
                             <Trash2 className="size-3" />
+                            <span className="md:hidden">删掉</span>
                           </button>
                         )}
                       </div>
@@ -528,8 +567,12 @@ export function ChatView({
         </div>
       </div>
 
-      {/* 底部悬浮液态玻璃胶囊输入栏（去工具化） */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(76px+env(safe-area-inset-bottom))] z-20 px-4 sm:px-8 md:bottom-6 md:pl-24">
+      {/* 底部悬浮液态玻璃胶囊输入栏（去工具化，软键盘弹出时紧贴键盘） */}
+      <div
+        className={`pointer-events-none fixed inset-x-0 z-20 px-3.5 transition-[bottom] duration-200 ease-out sm:px-6 md:bottom-6 md:px-8 md:pl-24 ${
+          keyboardOpen ? "bottom-2.5" : "bottom-[calc(76px+env(safe-area-inset-bottom))]"
+        }`}
+      >
         <motion.div
           initial={{ opacity: 0, y: 14 }}
           animate={{ opacity: 1, y: 0 }}
@@ -650,9 +693,14 @@ export function ChatView({
               rows={1}
               value={draft}
               disabled={demo}
+              enterKeyHint="send"
               onChange={e => { onDraftChange(e.target.value); autoResize(e.target); }}
               onPaste={handlePaste}
               onKeyDown={e => {
+                const isCoarsePointer =
+                  typeof window !== "undefined" &&
+                  Boolean(window.matchMedia?.("(pointer: coarse)").matches);
+                if (isCoarsePointer) return;
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   submit();

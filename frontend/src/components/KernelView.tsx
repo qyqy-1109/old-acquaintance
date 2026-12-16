@@ -175,7 +175,7 @@ export function KernelView({
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.34, ease: [0.23, 1, 0.32, 1] }}
-      className="h-full overflow-y-auto px-4 pt-20 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:px-8 md:pb-24 md:pl-28"
+      className="touch-scroll h-full overflow-y-auto px-4 pt-[calc(4.75rem+env(safe-area-inset-top))] pb-[calc(6.25rem+env(safe-area-inset-bottom))] sm:px-8 md:pt-20 md:pb-12 md:pl-28"
     >
       <div className="mx-auto max-w-5xl space-y-6">
         <div>
@@ -213,7 +213,7 @@ export function KernelView({
                 setSaving(false);
               }
             }}
-            className="glass-pill space-y-5 rounded-3xl p-6"
+            className="glass-pill space-y-5 rounded-3xl p-4.5 sm:p-6"
           >
             {/* 头像 + 名字 */}
             <div className="flex flex-wrap items-center gap-4">
@@ -236,7 +236,7 @@ export function KernelView({
                     required
                     aria-label="她的名字"
                     placeholder="她的名字"
-                    className="w-44 rounded-xl border border-line bg-white/80 px-3.5 py-2 font-serif text-base text-ink focus:border-celadon/60"
+                    className="min-w-0 flex-1 rounded-xl border border-line bg-white/80 px-3.5 py-2 font-serif text-base text-ink focus:border-celadon/60 sm:w-44 sm:flex-none"
                   />
                   <input
                     ref={avatarInputRef}

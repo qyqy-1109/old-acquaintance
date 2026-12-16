@@ -35,11 +35,22 @@
 @layer base {
   html, body, #root {
     height: 100%;
+    height: 100dvh;
+    height: var(--app-vvh, 100dvh);
     margin: 0;
     background-color: var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-sans);
     overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  @media (max-width: 767px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
   }
 
   button, summary { cursor: pointer; }
@@ -61,6 +72,11 @@
   ::-webkit-scrollbar-thumb:hover {
     background: rgba(61, 143, 125, 0.32);
   }
+}
+
+.touch-scroll {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
 }
 
 /* 方案 E 核心背景：暖宣纸 + 左上天青雾 + 右上杏花暖阳 + 底角极淡紫藤光 */

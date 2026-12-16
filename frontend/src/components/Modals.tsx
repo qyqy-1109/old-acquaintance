@@ -69,8 +69,8 @@ function ModalShell({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-40 flex items-center justify-center bg-[#1c2422]/28 p-4 backdrop-blur-[6px]"
-          onMouseDown={e => {
+          className="fixed inset-0 z-40 flex items-end justify-center bg-[#1c2422]/28 p-0 backdrop-blur-[6px] sm:items-center sm:p-4"
+          onPointerDown={e => {
             if (e.target === e.currentTarget) onClose();
           }}
         >
@@ -78,13 +78,14 @@ function ModalShell({
             role="dialog"
             aria-modal="true"
             aria-label={title}
-            initial={{ opacity: 0, scale: 0.97, y: 8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.98, y: 4 }}
-            transition={{ duration: 0.22, ease: [0.23, 1, 0.32, 1] }}
-            className={`glass-pill flex max-h-[86vh] w-full ${maxWidth} flex-col overflow-hidden rounded-[28px] !bg-[#fffdf9]/95`}
+            initial={{ opacity: 0, y: 24, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.98 }}
+            transition={{ duration: 0.24, ease: [0.23, 1, 0.32, 1] }}
+            className={`glass-pill flex max-h-[88dvh] w-full ${maxWidth} flex-col overflow-hidden rounded-t-[28px] rounded-b-none !bg-[#fffdf9]/95 sm:max-h-[85vh] sm:rounded-[28px]`}
           >
-            <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-4.5">
+            <div className="mx-auto mt-2.5 h-1 w-10 shrink-0 rounded-full bg-ink/15 sm:hidden" aria-hidden="true" />
+            <div className="flex items-start justify-between gap-4 border-b border-line px-5 py-3.5 sm:px-6 sm:py-4.5">
               <div>
                 <h2 className="font-serif text-xl text-ink">{title}</h2>
                 {subtitle && <p className="mt-0.5 text-xs text-muted">{subtitle}</p>}
@@ -98,7 +99,9 @@ function ModalShell({
                 <X className="size-4" />
               </button>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
+            <div className="touch-scroll min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:px-6 sm:py-5">
+              {children}
+            </div>
           </motion.div>
         </motion.div>
       )}
