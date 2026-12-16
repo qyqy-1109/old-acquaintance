@@ -461,6 +461,20 @@ class ChatService:
             raise RuntimeError(f"未能{action}有效角色设定：{err or '模型返回格式异常'}")
         return {"draft": _normalize_kernel_draft(data), "source": "llm"}
 
+    def seed_default_world(self, *, embed_vectors: bool = False) -> dict:
+        """显式补齐默认主角的生活世界书（幂等，不覆盖已有条目）。"""
+        res = self.world.seed_defaults(embed_fn=self.llm.embed if embed_vectors else None)
+        return {**res, "entries": self.world.list_entries()}
+
+    def _maybe_lazy_seed_world(self) -> None:
+        """首次真实开聊时为默认未自定义内核惰性补齐世界书，零延迟、不污染空状态。"""
+        if (
+            not self.world.is_seeded()
+            and not self.kernel.data.get("custom")
+            and not self.world.list_entries()
+        ):
+            self.world.seed_defaults(embed_fn=None, mark_seeded=True)
+
     def prepare(
         self,
         user_message: str,
@@ -472,16 +486,22 @@ class ChatService:
     ) -> tuple[list[dict], list[dict]]:
         """装配极简常驻脑区 + 精确实体轻触发共同小本本（平时闲聊 0 注入）。"""
         self.media.cleanup_expired()
+        self._maybe_lazy_seed_world()
         sid = session_id or self.store.session
         constraints = [c["text"] for c in self.store.constraints(limit=config.MAX_CONSTRAINTS)]
         active_loops = self.loops.list_active(limit=config.MAX_OPEN_LOOPS)
-        matched_world = self.world.match_entities(user_message, limit=2)
         summary_text, _ = self.store.get_summary(sid)
         recent = (
             list(recent_override)
             if recent_override is not None
             else self.store.recent_messages(window=config.WINDOW, session_id=sid)
         )
+        matched_world = self.world.match_entities(user_message, limit=2)
+        if not matched_world:
+            for prev_msg in reversed(recent):
+                if prev_msg.get("role") == "user" and str(prev_msg.get("content") or "").strip():
+                    matched_world = self.world.match_entities(str(prev_msg.get("content") or ""), limit=1)
+                    break
         last_msg_ts = float(recent[-1]["ts"]) if recent and recent[-1].get("ts") else None
 
         system = build_system_prompt(

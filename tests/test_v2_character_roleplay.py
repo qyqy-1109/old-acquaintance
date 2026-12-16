@@ -980,5 +980,209 @@ class V21ReviewHardeningTests(unittest.TestCase):
         self.assertEqual(ips, ["192.168.1.42", "10.0.0.18"])
 
 
+class ShenZhiweiPersonaAndWorldTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.data_dir = self._tmp.name
+        self._stack = ExitStack()
+        self.addCleanup(self._stack.close)
+        for name, value in {
+            "DATA_DIR": self.data_dir,
+            "AUTH_REQUIRED": False,
+            "AUTO_EXTRACT": False,
+            "AMAP_KEY": "",
+            "TTS_ENABLED": False,
+            "TTS_API_KEY": "",
+            "VISION_API_KEY": "",
+            "VISION_BASE_URL": "",
+            "VISION_MODEL": "",
+            "API_KEY": "test-chat-key",
+            "CHAT_API_KEY": "test-chat-key",
+            "EMBED_API_KEY": "test-embed-key",
+        }.items():
+            self._stack.enter_context(patch.object(config, name, value))
+        auth._invalidate_required_cache()
+        self.addCleanup(auth._invalidate_required_cache)
+        registry.close_all()
+        self.addCleanup(registry.close_all)
+
+    def _make_service(self) -> ChatService:
+        fake_client = SimpleNamespace()
+        llm = LLMRuntime(
+            chat_client=fake_client,
+            bg_client=fake_client,
+            embed_client=fake_client,
+            vision_client=None,
+        )
+        llm.stream_turn = lambda msgs, **kw: iter([{"type": "delta", "text": "嗯"}])
+        llm.json_call = lambda msgs: ({"facts": [], "constraints": [], "open_loops": [], "drop": []}, "")
+        llm.text_call = lambda msgs: ""
+        llm.embed = lambda texts: [[1.0, 0.0] for _ in texts]
+        svc = ChatService(llm=llm)
+        self.addCleanup(svc.close)
+        return svc
+
+    def test_default_kernel_is_deep_shen_zhiwei(self):
+        from app.domain.kernel import (
+            MAX_CORE_LEN,
+            MAX_EMOTIONAL_PATTERN_LEN,
+            MAX_GREETING_LEN,
+            MAX_LIFE_NOTES_LEN,
+            MAX_RELATIONSHIP_LEN,
+            MAX_SPEECH_STYLE_LEN,
+        )
+
+        with tempfile.TemporaryDirectory() as d:
+            kernel = KernelStore(d)
+            self.assertEqual(kernel.name, "沈知微")
+            self.assertEqual(kernel.call_user, "")
+            self.assertEqual(kernel.user_call_me, "知微")
+            self.assertTrue(kernel.core)
+            self.assertTrue(kernel.life_notes)
+            self.assertTrue(kernel.speech_style)
+            self.assertTrue(kernel.emotional_pattern)
+            self.assertTrue(kernel.relationship)
+            self.assertTrue(kernel.greeting)
+
+            self.assertLessEqual(len(kernel.core), MAX_CORE_LEN)
+            self.assertLessEqual(len(kernel.life_notes), MAX_LIFE_NOTES_LEN)
+            self.assertLess(len(kernel.speech_style), 270)
+            self.assertLessEqual(len(kernel.speech_style), MAX_SPEECH_STYLE_LEN)
+            self.assertLessEqual(len(kernel.emotional_pattern), MAX_EMOTIONAL_PATTERN_LEN)
+            self.assertLessEqual(len(kernel.relationship), MAX_RELATIONSHIP_LEN)
+            self.assertLessEqual(len(kernel.greeting), MAX_GREETING_LEN)
+
+            self.assertEqual(len(kernel.principles), 4)
+            self.assertEqual(len(kernel.voice_samples), 4)
+            for sample in kernel.voice_samples:
+                self.assertNotIn("桂花拿铁", sample["user"])
+                self.assertNotIn("桂花拿铁", sample["assistant"])
+
+    def test_world_seed_defaults_idempotent_and_preserves_user_entry(self):
+        from app.domain.world import DEFAULT_WORLD_ENTRIES
+
+        self.assertEqual(len(DEFAULT_WORLD_ENTRIES), 12)
+        with tempfile.TemporaryDirectory() as d:
+            db = Database(os.path.join(d, "memory_v2.db"))
+            try:
+                world = WorldStore(db)
+                self.assertFalse(world.is_seeded())
+
+                # 先手动写一条同名条目，验证 seed_defaults 绝不覆盖用户内容
+                world.add("用户自定义的老陈记录", subject="编辑老陈", aliases=["老陈"])
+                res1 = world.seed_defaults()
+                self.assertEqual(res1["added"], 11)
+                self.assertEqual(res1["skipped"], 1)
+                self.assertEqual(res1["total"], 12)
+                self.assertTrue(world.is_seeded())
+
+                entries_by_subject = {e["subject"]: e for e in world.list_entries()}
+                self.assertEqual(entries_by_subject["编辑老陈"]["content"], "用户自定义的老陈记录")
+
+                # 二次调用幂等
+                res2 = world.seed_defaults()
+                self.assertEqual(res2["added"], 0)
+                self.assertEqual(res2["skipped"], 12)
+                self.assertEqual(res2["total"], 12)
+            finally:
+                db.close()
+
+    def test_world_defaults_zero_false_positive_and_precise_trigger(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = Database(os.path.join(d, "memory_v2.db"))
+            try:
+                world = WorldStore(db)
+                res = world.seed_defaults()
+                self.assertEqual(res["added"], 12)
+                self.assertEqual(res["total"], 12)
+
+                # 日常闲聊 0 误触发
+                for idle in (
+                    "今天好累刚下班",
+                    "喝杯茉莉花茶",
+                    "晚安安",
+                    "公司开会",
+                    "甲方又改需求",
+                ):
+                    self.assertEqual(
+                        world.match_entities(idle),
+                        [],
+                        f"日常闲聊不应误触发世界书：{idle}",
+                    )
+
+                # 具体词精准命中
+                hit_laochen = world.match_entities("老陈又催稿了")
+                self.assertTrue(any(e["subject"] == "编辑老陈" for e in hit_laochen))
+
+                hit_zhima = world.match_entities("芝麻来阳台了吗")
+                hit_zhima_subjects = {e["subject"] for e in hit_zhima}
+                self.assertIn("三花猫芝麻", hit_zhima_subjects)
+
+                hit_water = world.match_entities("洗笔水")
+                self.assertTrue(any(e["subject"] == "洗笔水乌龙" for e in hit_water))
+
+                hit_shop = world.match_entities("旧书店")
+                self.assertTrue(any(e["subject"] == "雨天旧书店" for e in hit_shop))
+            finally:
+                db.close()
+
+    def test_prepare_pronoun_followup_fallback_and_anti_lore_dump_prompt(self):
+        svc = self._make_service()
+        # 新建 ChatService 后只调 state() 不应写入 world_entries（保护 legacy claim）
+        initial_state = svc.state()
+        self.assertEqual(initial_state["world"], [])
+        self.assertFalse(svc.world.is_seeded())
+
+        # 第一轮开聊：prepare 惰性补齐 12 条世界书，并精准命中「编辑老陈」
+        msgs1, recalled1 = svc.prepare("老陈又发语音催稿了")
+        self.assertTrue(svc.world.is_seeded())
+        self.assertEqual(len(svc.world.list_entries()), 12)
+        self.assertTrue(any(r["subject"] == "编辑老陈" for r in recalled1))
+        self.assertIn("心里有数就行，顺口带过", msgs1[0]["content"])
+
+        # 落库上一轮后，本轮用代词追问「他后来怎么说」应兜底命中「编辑老陈」
+        svc.commit_delivered_turn("老陈又发语音催稿了", "又是周五傍晚吧，他最爱这时候发长语音")
+        msgs2, recalled2 = svc.prepare("他后来怎么说")
+        self.assertEqual(len(recalled2), 1)
+        self.assertEqual(recalled2[0]["subject"], "编辑老陈")
+        self.assertIn("心里有数就行，顺口带过", msgs2[0]["content"])
+
+    def test_prompt_fallback_name_and_world_natural_hint(self):
+        prompt = build_system_prompt(
+            name="",
+            core="",
+            principles=[],
+            constraints=[],
+            open_loops=[],
+            matched_world=[{"subject": "编辑老陈", "content": "少儿出版社责编"}],
+            inject_time=False,
+        )
+        self.assertIn("你是沈知微", prompt)
+        self.assertIn("刚好想起的人和事（心里有数就行，顺口带过，别像背资料一样全抖出来）：", prompt)
+
+    def test_http_post_world_seed_and_state_does_not_autoseed(self):
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
+            state_before = client.get("/api/state")
+            self.assertEqual(state_before.status_code, 200, state_before.text)
+            self.assertEqual(state_before.json()["world"], [])
+
+            seed_resp = client.post("/api/world/seed")
+            self.assertEqual(seed_resp.status_code, 200, seed_resp.text)
+            body = seed_resp.json()
+            self.assertEqual(body["added"], 12)
+            self.assertEqual(body["skipped"], 0)
+            self.assertEqual(body["total"], 12)
+            self.assertEqual(len(body["entries"]), 12)
+
+            # 二次调用幂等
+            seed_resp2 = client.post("/api/world/seed")
+            self.assertEqual(seed_resp2.status_code, 200, seed_resp2.text)
+            body2 = seed_resp2.json()
+            self.assertEqual(body2["added"], 0)
+            self.assertEqual(body2["skipped"], 12)
+            self.assertEqual(body2["total"], 12)
+
+
 if __name__ == "__main__":
     unittest.main()

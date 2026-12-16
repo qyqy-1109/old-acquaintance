@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  Check,
+  ArrowRight,
+  BookHeart,
   CheckCircle2,
   ChevronDown,
   FileText,
@@ -13,7 +14,6 @@ import {
   Trash2,
   Upload,
   Volume2,
-  Wand2,
 } from "lucide-react";
 import type {
   AppStateData,
@@ -22,8 +22,9 @@ import type {
   KernelParseMode,
   KernelUpdatePayload,
   VoiceSample,
+  WorldEntry,
 } from "@/lib/api";
-import { KERNEL_EXPAND_HINTS, KERNEL_PRESETS, LIMITS } from "@/lib/labels";
+import { KERNEL_EXPAND_HINTS, LIMITS } from "@/lib/labels";
 
 interface KernelViewProps {
   stateData: AppStateData | null;
@@ -31,6 +32,9 @@ interface KernelViewProps {
   demo: boolean;
   ttsEnabled: boolean;
   clientLocation: ClientLocation | null;
+  worldEntries?: WorldEntry[];
+  onOpenWorld?: () => void;
+  onSeedWorld?: () => Promise<void>;
   onSaveKernel: (payload: KernelUpdatePayload) => Promise<void>;
   onParseCard: (
     rawText: string,
@@ -48,6 +52,9 @@ export function KernelView({
   demo,
   ttsEnabled,
   clientLocation,
+  worldEntries = [],
+  onOpenWorld,
+  onSeedWorld,
   onSaveKernel,
   onParseCard,
   onUploadAvatar,
@@ -87,15 +94,16 @@ export function KernelView({
 
   const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [seedingWorld, setSeedingWorld] = useState(false);
   const [dirty, setDirty] = useState(false);
 
-  // 第二层：懒人共创 / 粘贴导入切换
+  // 第二层：默认收起的微调 / 角色卡导入手风琴
+  const [creatorOpen, setCreatorOpen] = useState(false);
   const [creatorTab, setCreatorTab] = useState<KernelParseMode>("expand");
   const [expandPrompt, setExpandPrompt] = useState("");
   const [rawCardText, setRawCardText] = useState("");
   const [parsing, setParsing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [appliedPresetId, setAppliedPresetId] = useState<string | null>(null);
 
   // 第三层：默认折叠的「细节工坊」手风琴
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -159,23 +167,14 @@ export function KernelView({
     }
   }
 
-  function applyPreset(preset: (typeof KERNEL_PRESETS)[number]) {
-    setName(preset.name);
-    setCallUser(preset.call_user);
-    setUserCallMe(preset.user_call_me);
-    setCore(preset.core);
-    setRelationship(preset.relationship);
-    setLifeNotes(preset.life_notes);
-    setSpeechStyle(preset.speech_style);
-    setEmotionalPattern(preset.emotional_pattern);
-    setGreeting(preset.greeting);
-    setVoiceSamples(preset.voice_samples.map(s => ({ ...s })));
-    setPrinciples(preset.principles.join("\n"));
-    setAppliedPresetId(preset.id);
-    setDirty(true);
-    setNotice(
-      `已载入「${preset.name}」的完整人设（含日常作息、说话口癖、小脾气与 4 组示范对话），直接保存即可生效。`,
-    );
+  async function handleSeedWorldClick() {
+    if (seedingWorld || !onSeedWorld) return;
+    setSeedingWorld(true);
+    try {
+      await onSeedWorld();
+    } finally {
+      setSeedingWorld(false);
+    }
   }
 
   function applyDraftFields(draft: KernelDraft) {
@@ -208,7 +207,6 @@ export function KernelView({
     try {
       const res = await onParseCard(sourceText, mode);
       applyDraftFields(res.draft || {});
-      setAppliedPresetId(null);
       setDirty(true);
       setDetailsOpen(true);
       setNotice(
@@ -256,7 +254,7 @@ export function KernelView({
         <div>
           <h2 className="font-serif text-3xl text-ink">{name.trim() || "她"}</h2>
           <p className="mt-1.5 text-xs text-muted">
-            选一套心动的预设开箱就聊，或用几句话帮你细化她的日常作息、说话口癖与小脾气。
+            她的称呼、生活世界与性格细节都安安静静收在这里，平时不必操心，想微调随时来改。
           </p>
         </div>
 
@@ -269,7 +267,7 @@ export function KernelView({
             }}
             className="space-y-5"
           >
-            {/* ==================== 第一层：首屏开箱即用（身份 + 称呼 + 6 套高细节预设） ==================== */}
+            {/* ==================== 第一层：首屏 · 单主角专属档案 + 她的生活世界入口 ==================== */}
             <section className="glass-pill space-y-5 rounded-3xl p-4.5 sm:p-6">
               {/* 紧凑身份区：头像 + 名字 + 互相称呼 */}
               <div className="space-y-4">
@@ -340,7 +338,7 @@ export function KernelView({
                         setDirty(true);
                       }}
                       maxLength={LIMITS.callUser}
-                      placeholder="比如：笨蛋、阿辞、老周"
+                      placeholder="留空默认直接叫你「你」"
                       className="mt-1.5 w-full rounded-xl border border-line bg-white/80 px-3.5 py-2 text-[16px] text-ink focus:border-celadon/60 md:text-sm"
                     />
                   </label>
@@ -353,195 +351,239 @@ export function KernelView({
                         setDirty(true);
                       }}
                       maxLength={LIMITS.userCallMe}
-                      placeholder="比如：念念、知微、清晏"
+                      placeholder="比如：知微"
                       className="mt-1.5 w-full rounded-xl border border-line bg-white/80 px-3.5 py-2 text-[16px] text-ink focus:border-celadon/60 md:text-sm"
                     />
                   </label>
                 </div>
               </div>
 
-              {/* 6 套高细节预设卡网格 */}
+              {/* 她的生活世界入口卡 */}
               <div className="space-y-3 border-t border-line pt-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-medium text-ink">
-                    <Wand2 className="size-3.5 text-apricot-deep" />
-                    <span>6 套高细节预设（一眼听出她怎么说话）</span>
+                    <BookHeart className="size-3.5 text-celadon" />
+                    <span>她的生活世界</span>
                   </div>
-                  <span className="text-[11px] text-faint">点选即刻载入全部细节</span>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {KERNEL_PRESETS.map(preset => {
-                    const matched =
-                      appliedPresetId === preset.id ||
-                      (name.trim() === preset.name && core.trim() === preset.core.trim());
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => applyPreset(preset)}
-                        className={`pressable group flex flex-col justify-between rounded-2xl border p-3.5 text-left transition-all ${
-                          matched
-                            ? "border-celadon/55 bg-celadon-soft/75 shadow-[0_6px_18px_-10px_rgba(61,143,125,0.45)]"
-                            : "border-line bg-white/70 hover:border-celadon/35 hover:bg-white/95"
-                        }`}
-                      >
-                        <div>
-                          <div className="flex items-center justify-between gap-2">
-                            <span
-                              className={`inline-flex items-center gap-1.5 font-serif text-base font-medium ${
-                                matched ? "text-celadon-deep" : "text-ink"
-                              }`}
-                            >
-                              <span>{preset.label}</span>
-                              {matched && (
-                                <span className="inline-flex size-4 items-center justify-center rounded-full bg-celadon text-white">
-                                  <Check className="size-2.5" />
-                                </span>
-                              )}
-                            </span>
-                            <span className="shrink-0 rounded-full bg-paper-warm/95 px-2.5 py-0.5 text-[10px] text-muted">
-                              {preset.tag}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-[11px] text-faint">{preset.hint}</p>
-                        </div>
-
-                        <p className="mt-2.5 rounded-xl bg-white/75 px-2.5 py-2 text-[11.5px] leading-5 text-ink/85 ring-1 ring-line/60">
-                          {preset.sampleQuote}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {notice && (
-                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-celadon-soft/80 px-3.5 py-2.5 text-xs text-celadon-deep">
-                  <span className="flex min-w-0 flex-1 items-start gap-2">
-                    <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
-                    <span className="leading-5">{notice}</span>
+                  <span className="text-[11px] text-faint">
+                    {worldEntries.length > 0
+                      ? `已收录 ${worldEntries.length} 处生活切片 · 平时零打扰，聊到自然想起`
+                      : "暂未收录生活切片 · 平时零打扰，聊到自然想起"}
                   </span>
-                  {!demo && dirty && (
-                    <button
-                      type="button"
-                      disabled={saving}
-                      onClick={() => void saveCurrentKernel()}
-                      className="pressable shrink-0 rounded-full bg-celadon px-3.5 py-1 text-[11px] font-medium text-white hover:brightness-105 disabled:opacity-50"
-                    >
-                      {saving ? "保存中…" : "立即保存生效"}
-                    </button>
-                  )}
                 </div>
-              )}
-            </section>
 
-            {/* ==================== 第二层：懒人一键共创 / 粘贴导入卡片 ==================== */}
-            <section className="glass-pill space-y-3.5 rounded-3xl p-4.5 sm:p-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div
-                  role="tablist"
-                  aria-label="人设共创与导入方式"
-                  className="inline-flex rounded-full border border-line bg-paper-warm/70 p-0.5"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={creatorTab === "expand"}
-                    onClick={() => setCreatorTab("expand")}
-                    className={`pressable inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                      creatorTab === "expand"
-                        ? "bg-white text-celadon-deep shadow-xs"
-                        : "text-muted hover:text-ink"
-                    }`}
-                  >
-                    <Sparkles className="size-3.5 text-apricot-deep" />
-                    <span>说几句话，帮我细化她</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={creatorTab === "parse"}
-                    onClick={() => setCreatorTab("parse")}
-                    className={`pressable inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                      creatorTab === "parse"
-                        ? "bg-white text-celadon-deep shadow-xs"
-                        : "text-muted hover:text-ink"
-                    }`}
-                  >
-                    <FileText className="size-3.5 text-wisteria-deep" />
-                    <span>粘贴设定 / 角色卡 JSON</span>
-                  </button>
-                </div>
-              </div>
-
-              {creatorTab === "expand" ? (
-                <div className="space-y-3">
-                  <p className="text-[11px] leading-5 text-muted">
-                    不想填表？用一两句话说出你心里的她（职业、小怪癖、怎么跟你斗嘴），自动补全日常作息、说话口癖、禁用词与示范对话。
-                  </p>
-                  <textarea
-                    rows={2}
-                    value={expandPrompt}
-                    disabled={parsing || demo}
-                    onChange={e => setExpandPrompt(e.target.value)}
-                    placeholder="比如：24岁法学生学姐，爱喝冰美式，嘴毒心软超护短，最烦敷衍和画大饼…"
-                    className="w-full resize-y rounded-xl border border-line bg-white/85 px-3.5 py-2.5 text-[16px] leading-6 text-ink focus:border-celadon/60 disabled:opacity-60 md:text-sm"
-                  />
-
-                  <div className="flex flex-wrap gap-1.5">
-                    {KERNEL_EXPAND_HINTS.slice(0, 3).map(hint => (
+                {worldEntries.length > 0 ? (
+                  <div className="flex flex-col gap-3 rounded-2xl border border-line/80 bg-white/65 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {worldEntries.slice(0, 6).map(entry => (
+                        <span
+                          key={entry.id}
+                          className="rounded-full bg-celadon-soft/80 px-2.5 py-1 text-[11px] text-celadon-deep"
+                        >
+                          {entry.subject}
+                        </span>
+                      ))}
+                      {worldEntries.length > 6 && (
+                        <span className="rounded-full bg-paper-warm/95 px-2.5 py-1 text-[11px] tabular-nums text-muted">
+                          +{worldEntries.length - 6}
+                        </span>
+                      )}
+                    </div>
+                    {onOpenWorld && (
                       <button
-                        key={hint}
                         type="button"
-                        disabled={parsing || demo}
-                        onClick={() => setExpandPrompt(hint)}
-                        className="pressable rounded-full border border-line/85 bg-white/75 px-3 py-1 text-left text-[11px] text-muted transition-colors hover:border-celadon/40 hover:text-celadon-deep disabled:opacity-50"
+                        onClick={onOpenWorld}
+                        className="pressable inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full border border-celadon/30 bg-white/90 px-3.5 py-1.5 text-[11.5px] font-medium text-celadon-deep transition-colors hover:border-celadon/55 hover:bg-celadon-soft/50"
                       >
-                        {hint}
+                        <span>去共同小本本查看 / 编辑</span>
+                        <ArrowRight className="size-3" />
                       </button>
-                    ))}
+                    )}
                   </div>
-
-                  <div className="flex items-center justify-end">
-                    <button
-                      type="button"
-                      disabled={parsing || demo || !expandPrompt.trim()}
-                      onClick={() => void handleRunCreator("expand")}
-                      className="pressable inline-flex items-center gap-1.5 rounded-full bg-island px-4.5 py-2 text-xs font-medium text-white hover:bg-island/88 disabled:opacity-45"
-                    >
-                      <Sparkles className="size-3.5 text-apricot" />
-                      <span>{parsing ? "细化生成中…" : "生成细致人设"}</span>
-                    </button>
+                ) : (
+                  <div className="flex flex-col gap-3 rounded-2xl border border-dashed border-line bg-white/55 p-4 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-[11.5px] leading-5 text-muted">
+                      把她的画室、三花猫芝麻、编辑老陈与常去的小店收进共同小本本，聊天聊到时她会自然接上。
+                    </p>
+                    {onSeedWorld && (
+                      <button
+                        type="button"
+                        disabled={seedingWorld}
+                        onClick={() => void handleSeedWorldClick()}
+                        className="pressable inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-celadon-soft/90 px-4 py-2 text-[11.5px] font-medium text-celadon-deep transition-colors hover:bg-celadon-soft disabled:opacity-50"
+                      >
+                        <Sparkles className="size-3.5" />
+                        <span>{seedingWorld ? "正在载入…" : "载入沈知微的生活世界（12 条）"}</span>
+                      </button>
+                    )}
                   </div>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <p className="text-[11px] leading-5 text-muted">
-                    把已写好的人物小传、设定文档或 SillyTavern JSON 角色卡直接贴进来，一键解析回填进细节工坊。
-                  </p>
-                  <textarea
-                    rows={3}
-                    value={rawCardText}
-                    disabled={parsing || demo}
-                    onChange={e => setRawCardText(e.target.value)}
-                    placeholder='直接粘贴设定长文或 JSON，例如：{"name": "林溪", "call_user": "老周", "core": "..."}'
-                    className="w-full resize-y rounded-xl border border-line bg-white/85 px-3.5 py-2.5 text-[16px] leading-6 text-ink focus:border-wisteria/60 disabled:opacity-60 md:text-sm"
-                  />
-                  <div className="flex items-center justify-end">
-                    <button
-                      type="button"
-                      disabled={parsing || demo || !rawCardText.trim()}
-                      onClick={() => void handleRunCreator("parse")}
-                      className="pressable inline-flex items-center gap-1.5 rounded-full bg-island px-4.5 py-2 text-xs font-medium text-white hover:bg-island/88 disabled:opacity-45"
-                    >
-                      <FileText className="size-3.5 text-apricot" />
-                      <span>{parsing ? "解析整理中…" : "解析并填入"}</span>
-                    </button>
-                  </div>
-                </div>
-              )}
+                )}
+              </div>
             </section>
+
+            {/* ==================== 第二层：默认收起的共创 / 角色卡导入手风琴 ==================== */}
+            <section className="glass-pill overflow-hidden rounded-3xl">
+              <button
+                type="button"
+                aria-expanded={creatorOpen}
+                onClick={() => setCreatorOpen(v => !v)}
+                className="flex w-full items-center justify-between gap-3 px-4.5 py-4 text-left transition-colors hover:bg-white/40 sm:px-6"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Sparkles className="size-4 text-apricot-deep" />
+                    <span className="text-sm font-medium text-ink">
+                      想微调她的性格，或导入其他角色卡？
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-faint">
+                    说几句话微调 / 改写她的设定，或粘贴现成的人物小传 / JSON 角色卡
+                  </p>
+                </div>
+                <ChevronDown
+                  className={`size-4 shrink-0 text-muted transition-transform duration-200 ${
+                    creatorOpen ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+
+              <AnimatePresence initial={false}>
+                {creatorOpen && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: "auto", opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.24, ease: [0.23, 1, 0.32, 1] }}
+                    className="overflow-hidden"
+                  >
+                    <div className="space-y-3.5 border-t border-line px-4.5 py-4.5 sm:px-6 sm:py-5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div
+                          role="tablist"
+                          aria-label="人设微调与导入方式"
+                          className="inline-flex rounded-full border border-line bg-paper-warm/70 p-0.5"
+                        >
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={creatorTab === "expand"}
+                            onClick={() => setCreatorTab("expand")}
+                            className={`pressable inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                              creatorTab === "expand"
+                                ? "bg-white text-celadon-deep shadow-xs"
+                                : "text-muted hover:text-ink"
+                            }`}
+                          >
+                            <Sparkles className="size-3.5 text-apricot-deep" />
+                            <span>说几句话微调 / 改写她</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            aria-selected={creatorTab === "parse"}
+                            onClick={() => setCreatorTab("parse")}
+                            className={`pressable inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                              creatorTab === "parse"
+                                ? "bg-white text-celadon-deep shadow-xs"
+                                : "text-muted hover:text-ink"
+                            }`}
+                          >
+                            <FileText className="size-3.5 text-wisteria-deep" />
+                            <span>粘贴设定 / 角色卡 JSON</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {creatorTab === "expand" ? (
+                        <div className="space-y-3">
+                          <p className="text-[11px] leading-5 text-muted">
+                            用一两句话说出想怎么微调她（或换个你心里的人设），自动整理日常作息、说话口癖、禁用词与示范对话。
+                          </p>
+                          <textarea
+                            rows={2}
+                            value={expandPrompt}
+                            disabled={parsing || demo}
+                            onChange={e => setExpandPrompt(e.target.value)}
+                            placeholder="比如：让沈知微多一点毒舌吐槽，少一点慢热，熟悉之后会顺手接梗…"
+                            className="w-full resize-y rounded-xl border border-line bg-white/85 px-3.5 py-2.5 text-[16px] leading-6 text-ink focus:border-celadon/60 disabled:opacity-60 md:text-sm"
+                          />
+
+                          <div className="flex flex-wrap gap-1.5">
+                            {KERNEL_EXPAND_HINTS.slice(0, 3).map(hint => (
+                              <button
+                                key={hint}
+                                type="button"
+                                disabled={parsing || demo}
+                                onClick={() => setExpandPrompt(hint)}
+                                className="pressable rounded-full border border-line/85 bg-white/75 px-3 py-1 text-left text-[11px] text-muted transition-colors hover:border-celadon/40 hover:text-celadon-deep disabled:opacity-50"
+                              >
+                                {hint}
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="flex items-center justify-end">
+                            <button
+                              type="button"
+                              disabled={parsing || demo || !expandPrompt.trim()}
+                              onClick={() => void handleRunCreator("expand")}
+                              className="pressable inline-flex items-center gap-1.5 rounded-full bg-island px-4.5 py-2 text-xs font-medium text-white hover:bg-island/88 disabled:opacity-45"
+                            >
+                              <Sparkles className="size-3.5 text-apricot" />
+                              <span>{parsing ? "细化生成中…" : "生成细致人设"}</span>
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-3">
+                          <p className="text-[11px] leading-5 text-muted">
+                            把已写好的人物小传、设定文档或 SillyTavern JSON 角色卡直接贴进来，一键解析回填进细节工坊。
+                          </p>
+                          <textarea
+                            rows={3}
+                            value={rawCardText}
+                            disabled={parsing || demo}
+                            onChange={e => setRawCardText(e.target.value)}
+                            placeholder='直接粘贴设定长文或 JSON，例如：{"name": "沈知微", "call_user": "", "core": "..."}'
+                            className="w-full resize-y rounded-xl border border-line bg-white/85 px-3.5 py-2.5 text-[16px] leading-6 text-ink focus:border-wisteria/60 disabled:opacity-60 md:text-sm"
+                          />
+                          <div className="flex items-center justify-end">
+                            <button
+                              type="button"
+                              disabled={parsing || demo || !rawCardText.trim()}
+                              onClick={() => void handleRunCreator("parse")}
+                              className="pressable inline-flex items-center gap-1.5 rounded-full bg-island px-4.5 py-2 text-xs font-medium text-white hover:bg-island/88 disabled:opacity-45"
+                            >
+                              <FileText className="size-3.5 text-apricot" />
+                              <span>{parsing ? "解析整理中…" : "解析并填入"}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </section>
+
+            {notice && (
+              <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl bg-celadon-soft/80 px-4 py-3 text-xs text-celadon-deep">
+                <span className="flex min-w-0 flex-1 items-start gap-2">
+                  <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
+                  <span className="leading-5">{notice}</span>
+                </span>
+                {!demo && dirty && (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void saveCurrentKernel()}
+                    className="pressable shrink-0 rounded-full bg-celadon px-3.5 py-1 text-[11px] font-medium text-white hover:brightness-105 disabled:opacity-50"
+                  >
+                    {saving ? "保存中…" : "立即保存生效"}
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* ==================== 第三层：默认折叠的「细节工坊」手风琴 ==================== */}
             <section className="glass-pill overflow-hidden rounded-3xl">

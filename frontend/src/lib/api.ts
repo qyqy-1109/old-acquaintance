@@ -397,6 +397,12 @@ export class ApiClient {
     return this.json<{ entry: WorldEntry }>("/api/world", { method: "POST", body: payload });
   }
   worldDelete(id: number) { return this.json(`/api/world/${id}`, { method: "DELETE" }); }
+  seedWorld(): Promise<{ added: number; skipped: number; total: number; entries: WorldEntry[] }> {
+    return this.json<{ added: number; skipped: number; total: number; entries: WorldEntry[] }>(
+      "/api/world/seed",
+      { method: "POST" },
+    );
+  }
 
   createSession(title = "") { return this.json<{ current: string; items: SessionItem[] }>("/api/sessions", { method: "POST", body: { title } }); }
   selectSession(id: string) { return this.json<{ current: string; items: SessionItem[]; messages: ChatMessage[] }>(`/api/sessions/${encodeURIComponent(id)}/select`, { method: "POST", body: {} }); }

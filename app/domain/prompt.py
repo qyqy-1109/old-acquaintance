@@ -153,7 +153,7 @@ def build_system_prompt(
     cur = now or dt.datetime.now()
 
     # 1. 角色内核、称呼与细化质感（空字段零字数）
-    clean_name = _one_line(name) or "周念"
+    clean_name = _one_line(name) or "沈知微"
     clean_call_user = _one_line(call_user)
     clean_user_call_me = _one_line(user_call_me)
     clean_core = _clean_block(core)
@@ -238,7 +238,10 @@ def build_system_prompt(
         else:
             world_lines.append(f"- {w_content}")
     if world_lines:
-        dynamic_sections.append("刚好想起的人和事：\n" + "\n".join(world_lines))
+        dynamic_sections.append(
+            "刚好想起的人和事（心里有数就行，顺口带过，别像背资料一样全抖出来）：\n"
+            + "\n".join(world_lines)
+        )
 
     # 6. 之前聊到过（仅长会话有值，静默剥除伪【】块与围栏闭合标签）
     clean_summary = _sanitize_summary(summary)

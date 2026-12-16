@@ -3,9 +3,9 @@ import test from "node:test";
 import { ApiClient } from "../src/lib/api.ts";
 import { computeKeyboardState } from "../src/lib/useMobileKeyboard.ts";
 import { readEvents } from "../src/lib/sse.ts";
+import * as labels from "../src/lib/labels.ts";
 import {
   KERNEL_EXPAND_HINTS,
-  KERNEL_PRESETS,
   LIMITS,
   TOOL_COPY,
   formatChatTimestamp,
@@ -24,7 +24,7 @@ function memoryStorage(values = {}) {
   };
 }
 
-test("ApiClient.updateKernel and parseKernelCard match V2.1 deep persona contract", async () => {
+test("ApiClient.updateKernel, parseKernelCard and seedWorld match single-protagonist contract", async () => {
   const requests = [];
   const client = new ApiClient({
     storage: memoryStorage(),
@@ -39,14 +39,22 @@ test("ApiClient.updateKernel and parseKernelCard match V2.1 deep persona contrac
       if (path === "/api/kernel/parse") {
         return Response.json({
           draft: {
-            name: "周念",
-            call_user: "笨蛋",
-            user_call_me: "念念",
-            life_notes: "下班买五块毛豆",
-            speech_style: "短句不用波浪号",
-            emotional_pattern: "怕打雷但嘴硬",
+            name: "沈知微",
+            call_user: "",
+            user_call_me: "知微",
+            life_notes: "数位板边常放半杯晾凉的乌龙茶",
+            speech_style: "轻缓克制，留白停顿",
+            emotional_pattern: "讨厌被敷衍催着交差",
           },
           source: parsedBody?.mode === "expand" ? "llm" : "json",
+        });
+      }
+      if (path === "/api/world/seed") {
+        return Response.json({
+          added: 12,
+          skipped: 0,
+          total: 12,
+          entries: [{ id: 1, subject: "北向画室", aliases: ["画室"], content: "光线很稳", updated_at: 1 }],
         });
       }
       return Response.json({ ok: true });
@@ -55,98 +63,78 @@ test("ApiClient.updateKernel and parseKernelCard match V2.1 deep persona contrac
   client.setIdentity("token", "tok-v21");
 
   await client.updateKernel({
-    name: "周念",
-    call_user: "笨蛋",
-    user_call_me: "念念",
-    core: "嘴硬心软",
-    relationship: "青梅恋人",
-    life_notes: "早九晚七宠物医院助理，下班爱买五块毛豆",
-    speech_style: "微信短句，口癖「啧/行吧」，禁用「抱抱/辛苦啦」",
-    emotional_pattern: "雷点是冷处理，软肋是怕打雷",
-    principles: ["像发微信一样用短句"],
-    voice_samples: [{ user: "好累", assistant: "快歇会儿" }],
-    greeting: "回来了？",
+    name: "沈知微",
+    call_user: "",
+    user_call_me: "知微",
+    core: "25岁自由绘本插画师，慢热细腻",
+    relationship: "细水长流的同频旧识",
+    life_notes: "夜猫子作息，画稿时桌上总放半杯晾凉的凤凰单丛",
+    speech_style: "轻缓短句，口癖「嗯/有点/算了」，禁用「加油鸭/亲爱的」",
+    emotional_pattern: "雷点是敷衍回「嗯嗯好的」，低落时只想安静待一会儿",
+    principles: ["语气平缓有分寸，不用模板化安慰"],
+    voice_samples: [{ user: "刚下班好累", assistant: "嗯，到家先别看手机了，洗把冷水脸歇歇。" }],
+    greeting: "刚把晾凉的乌龙倒了重泡。你今天忙完了吗？",
   });
-  const parsedDefault = await client.parseKernelCard('{"name":"周念"}');
-  const parsedExpand = await client.parseKernelCard("24岁法学生学姐，爱喝冰美式", "expand");
+  const parsedDefault = await client.parseKernelCard('{"name":"沈知微"}');
+  const parsedExpand = await client.parseKernelCard("让沈知微多一点毒舌吐槽，少一点慢热", "expand");
+  const seeded = await client.seedWorld();
   await client.clearChat();
 
   assert.equal(requests[0].path, "/api/kernel");
   assert.equal(requests[0].method, "PUT");
-  assert.equal(requests[0].body.call_user, "笨蛋");
-  assert.equal(requests[0].body.user_call_me, "念念");
-  assert.equal(requests[0].body.relationship, "青梅恋人");
-  assert.equal(requests[0].body.life_notes, "早九晚七宠物医院助理，下班爱买五块毛豆");
-  assert.equal(requests[0].body.speech_style, "微信短句，口癖「啧/行吧」，禁用「抱抱/辛苦啦」");
-  assert.equal(requests[0].body.emotional_pattern, "雷点是冷处理，软肋是怕打雷");
-  assert.equal(requests[0].body.greeting, "回来了？");
-  assert.deepEqual(requests[0].body.voice_samples, [{ user: "好累", assistant: "快歇会儿" }]);
+  assert.equal(requests[0].body.name, "沈知微");
+  assert.equal(requests[0].body.call_user, "");
+  assert.equal(requests[0].body.user_call_me, "知微");
+  assert.equal(requests[0].body.relationship, "细水长流的同频旧识");
+  assert.equal(requests[0].body.life_notes, "夜猫子作息，画稿时桌上总放半杯晾凉的凤凰单丛");
+  assert.equal(requests[0].body.speech_style, "轻缓短句，口癖「嗯/有点/算了」，禁用「加油鸭/亲爱的」");
+  assert.equal(requests[0].body.emotional_pattern, "雷点是敷衍回「嗯嗯好的」，低落时只想安静待一会儿");
+  assert.equal(requests[0].body.greeting, "刚把晾凉的乌龙倒了重泡。你今天忙完了吗？");
+  assert.deepEqual(requests[0].body.voice_samples, [
+    { user: "刚下班好累", assistant: "嗯，到家先别看手机了，洗把冷水脸歇歇。" },
+  ]);
 
   assert.equal(requests[1].path, "/api/kernel/parse");
   assert.equal(requests[1].method, "POST");
-  assert.deepEqual(requests[1].body, { raw_text: '{"name":"周念"}', mode: "parse" });
+  assert.deepEqual(requests[1].body, { raw_text: '{"name":"沈知微"}', mode: "parse" });
   assert.equal(parsedDefault.source, "json");
-  assert.equal(parsedDefault.draft.name, "周念");
-  assert.equal(parsedDefault.draft.life_notes, "下班买五块毛豆");
+  assert.equal(parsedDefault.draft.name, "沈知微");
+  assert.equal(parsedDefault.draft.life_notes, "数位板边常放半杯晾凉的乌龙茶");
 
   assert.equal(requests[2].path, "/api/kernel/parse");
   assert.equal(requests[2].method, "POST");
   assert.deepEqual(requests[2].body, {
-    raw_text: "24岁法学生学姐，爱喝冰美式",
+    raw_text: "让沈知微多一点毒舌吐槽，少一点慢热",
     mode: "expand",
   });
   assert.equal(parsedExpand.source, "llm");
-  assert.equal(parsedExpand.draft.speech_style, "短句不用波浪号");
+  assert.equal(parsedExpand.draft.speech_style, "轻缓克制，留白停顿");
 
-  assert.equal(requests[3].path, "/api/clear");
+  assert.equal(requests[3].path, "/api/world/seed");
   assert.equal(requests[3].method, "POST");
+  assert.equal(requests[3].body, undefined);
+  assert.equal(seeded.added, 12);
+  assert.equal(seeded.skipped, 0);
+  assert.equal(seeded.total, 12);
+  assert.equal(seeded.entries[0].subject, "北向画室");
+
+  assert.equal(requests[4].path, "/api/clear");
+  assert.equal(requests[4].method, "POST");
 });
 
-test("KERNEL_PRESETS provides 6 high-detail adult presets and expand hints", () => {
-  assert.equal(KERNEL_PRESETS.length, 6);
-  assert.deepEqual(
-    KERNEL_PRESETS.map(p => p.name),
-    ["周念", "沈知微", "夏柠", "顾清晏", "林溪", "许知意"],
-  );
+test("labels removes KERNEL_PRESETS while keeping LIMITS and KERNEL_EXPAND_HINTS intact", () => {
+  assert.equal("KERNEL_PRESETS" in labels, false);
   assert.equal(LIMITS.kernelCore, 1000);
+  assert.equal(LIMITS.kernelRelationship, 400);
   assert.equal(LIMITS.kernelLifeNotes, 400);
   assert.equal(LIMITS.kernelSpeechStyle, 300);
   assert.equal(LIMITS.kernelEmotionalPattern, 300);
+  assert.equal(LIMITS.kernelGreeting, 200);
+  assert.equal(LIMITS.kernelPrinciples, 5);
+  assert.equal(LIMITS.voiceSamplesMax, 4);
   assert.ok(KERNEL_EXPAND_HINTS.length >= 3 && KERNEL_EXPAND_HINTS.length <= 4);
-
-  for (const preset of KERNEL_PRESETS) {
-    assert.ok(preset.sampleQuote.trim().length > 8, `${preset.name} missing sampleQuote`);
-    assert.ok(preset.call_user.length > 0);
-    assert.ok(preset.user_call_me.length > 0);
-    assert.ok(preset.core.length > 20 && preset.core.length <= LIMITS.kernelCore);
-    assert.ok(preset.core.includes("成年"));
-    assert.ok(preset.relationship.length > 10 && preset.relationship.length <= LIMITS.kernelRelationship);
-    assert.ok(
-      preset.life_notes.trim().length > 30 && preset.life_notes.length <= LIMITS.kernelLifeNotes,
-      `${preset.name} invalid life_notes length`,
-    );
-    assert.ok(
-      preset.speech_style.trim().length > 20 && preset.speech_style.length <= LIMITS.kernelSpeechStyle,
-      `${preset.name} invalid speech_style length`,
-    );
-    assert.ok(preset.speech_style.includes("禁用"), `${preset.name} speech_style should specify forbidden words`);
-    assert.ok(
-      preset.emotional_pattern.trim().length > 20 &&
-        preset.emotional_pattern.length <= LIMITS.kernelEmotionalPattern,
-      `${preset.name} invalid emotional_pattern length`,
-    );
-    assert.ok(preset.greeting.length > 5 && preset.greeting.length <= LIMITS.kernelGreeting);
-    assert.ok(preset.principles.length >= 3 && preset.principles.length <= LIMITS.kernelPrinciples);
-    assert.ok(!preset.principles.some(p => p.includes("平等的成年人")));
-    assert.equal(preset.voice_samples.length, 4, `${preset.name} must have 4 voice_samples`);
-    assert.ok(
-      preset.voice_samples.some(s => !s.assistant.includes("@@@")),
-      `${preset.name} should include single-bubble voice sample`,
-    );
-    assert.ok(
-      preset.voice_samples.some(s => s.assistant.includes("@@@")),
-      `${preset.name} should include @@@ multi-bubble voice sample`,
-    );
+  for (const hint of KERNEL_EXPAND_HINTS) {
+    assert.ok(typeof hint === "string" && hint.trim().length > 8);
   }
 });
 

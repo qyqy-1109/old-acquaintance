@@ -1,16 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { BookHeart, Check, Clock3, Heart, Plus, Trash2 } from "lucide-react";
 import type { AppStateData, MemoryItem } from "@/lib/api";
 import { LIMITS } from "@/lib/labels";
 import { WorldNotebookSection } from "@/components/WorldView";
 
-type MemoryTab = "loops" | "memories" | "world";
+export type MemoryTab = "loops" | "memories" | "world";
 
 interface MemoryViewProps {
   stateData: AppStateData | null;
   memories: MemoryItem[];
   filter: "" | "fact" | "constraint";
+  requestedTab?: { tab: MemoryTab; nonce: number } | null;
   onFilterChange: (kind: "" | "fact" | "constraint") => void;
   onCreateLoop: (topic: string, summary: string) => Promise<void>;
   onCloseLoop: (id: number) => Promise<void>;
@@ -18,6 +19,7 @@ interface MemoryViewProps {
   onDeleteMemory: (id: number) => Promise<void>;
   onAddWorld: (payload: { subject: string; aliases: string[]; content: string }) => Promise<void>;
   onDeleteWorld: (id: number) => Promise<void>;
+  onSeedWorld?: () => Promise<void>;
 }
 
 const MEMORY_TABS: Array<{ id: MemoryTab; label: string; Icon: typeof Clock3 }> = [
@@ -30,6 +32,7 @@ export function MemoryView({
   stateData,
   memories,
   filter,
+  requestedTab,
   onFilterChange,
   onCreateLoop,
   onCloseLoop,
@@ -37,8 +40,9 @@ export function MemoryView({
   onDeleteMemory,
   onAddWorld,
   onDeleteWorld,
+  onSeedWorld,
 }: MemoryViewProps) {
-  const [tab, setTab] = useState<MemoryTab>("loops");
+  const [tab, setTab] = useState<MemoryTab>(requestedTab?.tab || "loops");
   const [topic, setTopic] = useState("");
   const [summary, setSummary] = useState("");
   const [memText, setMemText] = useState("");
@@ -48,6 +52,12 @@ export function MemoryView({
   const [closingLoopId, setClosingLoopId] = useState<number | null>(null);
   const [addingMem, setAddingMem] = useState(false);
   const [deletingMemId, setDeletingMemId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (requestedTab?.tab) {
+      setTab(requestedTab.tab);
+    }
+  }, [requestedTab]);
 
   const loops = stateData?.open_loops || [];
   const worldEntries = stateData?.world || [];
@@ -376,6 +386,7 @@ export function MemoryView({
                 entries={worldEntries}
                 onAdd={onAddWorld}
                 onDelete={onDeleteWorld}
+                onSeedDefaults={onSeedWorld}
               />
             </motion.div>
           )}

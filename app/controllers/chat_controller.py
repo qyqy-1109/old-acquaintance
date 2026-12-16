@@ -512,6 +512,12 @@ def world_add(body: WorldIn, request: Request) -> dict:
     return {"entry": entry, "output": f"已添加世界书条目：{entry['subject']}"}
 
 
+@router.post("/world/seed")
+def seed_world(request: Request) -> dict:
+    _same_origin(request)
+    return svc(request).seed_default_world(embed_vectors=False)
+
+
 @router.put("/world/{entry_id}")
 def world_update(entry_id: int, body: WorldIn, request: Request) -> dict:
     _same_origin(request)

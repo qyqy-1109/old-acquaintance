@@ -14,12 +14,12 @@ import { readEvents } from "@/lib/sse";
 import { BubbleSplitter, MARK } from "@/lib/bubbles";
 import { AudioPlayer } from "@/lib/audio";
 import { useMobileKeyboard } from "@/lib/useMobileKeyboard";
-import { KERNEL_PRESETS, LIMITS, inferToolFromLabel, toolRunningLabel } from "@/lib/labels";
+import { LIMITS, inferToolFromLabel, toolRunningLabel } from "@/lib/labels";
 import { SplashWindow } from "@/components/SplashWindow";
 import { DynamicIsland, type IslandStatus } from "@/components/DynamicIsland";
 import { FloatingNav, type ViewId } from "@/components/FloatingNav";
 import { ChatView, type DisplayMessage } from "@/components/ChatView";
-import { MemoryView } from "@/components/MemoryView";
+import { MemoryView, type MemoryTab } from "@/components/MemoryView";
 import { KernelView } from "@/components/KernelView";
 import { AuthEntry } from "@/components/AuthEntry";
 import {
@@ -46,37 +46,49 @@ function toDisplayMessages(raw: ChatMessage[]): DisplayMessage[] {
   }));
 }
 
-const DEMO_PRESET = KERNEL_PRESETS[0];
-
 const DEMO_STATE: AppStateData = {
   model: "演示对话模型",
   vision_model: "演示视觉模型",
   kernel: {
-    name: DEMO_PRESET.name,
-    call_user: DEMO_PRESET.call_user,
-    user_call_me: DEMO_PRESET.user_call_me,
-    core: DEMO_PRESET.core,
-    relationship: DEMO_PRESET.relationship,
-    life_notes: DEMO_PRESET.life_notes,
-    speech_style: DEMO_PRESET.speech_style,
-    emotional_pattern: DEMO_PRESET.emotional_pattern,
-    principles: DEMO_PRESET.principles,
-    voice_samples: DEMO_PRESET.voice_samples,
-    greeting: DEMO_PRESET.greeting,
+    name: "沈知微",
+    call_user: "",
+    user_call_me: "知微",
+    core: "25岁成年自由绘本插画师，住在老城西边带北向飘窗的旧公寓里。性格慢热安静、心思极细，对光线、颜色和话里的弦外之音都很敏锐。对外人礼貌克制，熟透了才会露出迷糊和较真的一面。",
+    relationship: "细水长流的同频旧识与恋人，习惯在夜深人静时分享一天里细碎的念头，彼此留白却心里有底。",
+    life_notes: "作息偏夜猫子，下午一点左右才醒，真正进入画稿状态在晚上九点到凌晨两点。数位板边常放着半杯早已晾凉的凤凰单丛，出门倒垃圾却三天两头忘带钥匙。",
+    speech_style: "句式轻缓克制，喜欢留白与简短停顿，少用感叹号轰炸。口癖「嗯」「有点」「算了」「等等」。禁用「加油鸭」「亲爱的」「正能量」等廉价套话。",
+    emotional_pattern: "最烦被敷衍催着交差或刚认真说完对方只回「嗯嗯好的」；低落时不爱听大道理，只想把脸埋进枕头歇一会儿，或者听你讲一件毫不相干的小事。",
+    principles: [
+      "语气平缓有分寸，不抢话不说教，也不用模板化安慰语录。",
+      "先接住你话里的具体情绪和细节，不知道怎么帮就安静陪着。",
+      "没记住或没核实的事坦白说不清，绝不凭空编造。",
+      "只用真实生活口吻相处，不提任何后台或系统概念。",
+    ],
+    voice_samples: [
+      {
+        user: "刚下班，地铁上人挤得脚不沾地",
+        assistant: "嗯，到家先别看手机了，去洗把冷水脸歇歇。",
+      },
+      {
+        user: "感觉最近干什么都提不起劲，像空转",
+        assistant: "那就先停下来空转两天吧，不用急着找原因。@@@我也经常画着画着突然不想动笔，今晚别逼自己了。",
+      },
+    ],
+    greeting: "刚把晾凉的乌龙倒了重泡。你今天忙完了吗？不急的话聊两句。",
     has_avatar: false,
     updated_at: Date.now() / 1000,
   },
   stats: { facts: 3, constraints: 2, missing_vec: 0, session_messages: 2, total_messages: 2 },
   constraints: [
     { id: 1, text: "晚上十一点后少唠叨，早点催我睡觉", kind: "constraint", ts: 1700000000 },
-    { id: 2, text: "平时直接叫昵称就好，不要客气", kind: "constraint", ts: 1700000000 },
+    { id: 2, text: "平时说话自然就好，不用太客气", kind: "constraint", ts: 1700000000 },
   ],
   open_loops: [
     {
       id: 1,
-      topic: "周六带年糕去打疫苗",
-      summary: "约了周六上午城西那家宠物诊所，记得带免疫本",
-      due_date: "周六",
+      topic: "周五前给老陈发第三章线稿",
+      summary: "先把雨夜巷口那两页跨页的灰蓝底色压稳再发过去",
+      due_date: "周五",
       status: "open",
       updated_at: Date.now() / 1000,
     },
@@ -84,16 +96,16 @@ const DEMO_STATE: AppStateData = {
   world: [
     {
       id: 1,
-      subject: "年糕",
-      aliases: ["橘猫", "小胖"],
-      content: "家里养了三年的大橘，喜欢趴在飘窗晒下午三点的太阳，一听到开罐头声就冲过来。",
+      subject: "北向画室",
+      aliases: ["画室", "飘窗"],
+      content: "老城西边一间朝北的旧公寓次卧，光线一整天都很稳，长桌角落堆着水彩纸、半杯凉掉的乌龙和改到一半的绘本分镜。",
       updated_at: Date.now() / 1000,
     },
     {
       id: 2,
-      subject: "梧桐小馆",
-      aliases: ["老街咖啡"],
-      content: "离家步行十分钟的安静手冲店，窗边位子常年有一盆龟背竹，桂花拿铁很稳。",
+      subject: "三花猫芝麻",
+      aliases: ["芝麻", "三花"],
+      content: "楼下院子常来讨冻干的半散养三花猫，下雨天爱蹲在楼道窗台避雨，心情好才肯蹭两下裤脚。",
       updated_at: Date.now() / 1000,
     },
   ],
@@ -175,6 +187,7 @@ export function App() {
   const [demo, setDemo] = useState(false);
 
   const [view, setView] = useState<ViewId>("chat");
+  const [memoryTabRequest, setMemoryTabRequest] = useState<{ tab: MemoryTab; nonce: number } | null>(null);
   const [draft, setDraft] = useState("");
   const [stateData, setStateData] = useState<AppStateData | null>(null);
   const [messages, setMessages] = useState<DisplayMessage[]>([]);
@@ -768,6 +781,31 @@ export function App() {
     setShowSplash(false);
   }, []);
 
+  const handleOpenWorldFromKernel = useCallback(() => {
+    setMemoryTabRequest({ tab: "world", nonce: Date.now() });
+    setView("memory");
+    if (!demo) void loadMemories(memFilterRef.current);
+  }, [demo, loadMemories]);
+
+  const handleSeedWorld = useCallback(async () => {
+    if (demo) {
+      notify("演示模式已展示示例，正式登录后可载入完整 12 条世界书", "ok");
+      return;
+    }
+    try {
+      const res = await api.seedWorld();
+      await loadWorkspace(memFilterRef.current);
+      notify(
+        res.added > 0
+          ? `已载入沈知微的 ${res.added} 条生活切片`
+          : `她的 ${res.total || 12} 条生活世界都在小本本里了`,
+        "ok",
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "载入生活世界失败", "err");
+    }
+  }, [api, demo, loadWorkspace, notify]);
+
   const kernelName = stateData?.kernel.name || "旧识";
   const userLabel = demo ? "演示" : api.username || "本机";
 
@@ -920,6 +958,7 @@ export function App() {
                     stateData={stateData}
                     memories={memories}
                     filter={memFilter}
+                    requestedTab={memoryTabRequest}
                     onFilterChange={next => {
                       setMemFilter(next);
                       memFilterRef.current = next;
@@ -997,6 +1036,7 @@ export function App() {
                         notify(err instanceof Error ? err.message : "删除失败", "err");
                       }
                     }}
+                    onSeedWorld={handleSeedWorld}
                   />
                 </motion.div>
               )}
@@ -1016,6 +1056,9 @@ export function App() {
                     demo={demo}
                     ttsEnabled={ttsEnabled}
                     clientLocation={clientLocation}
+                    worldEntries={stateData?.world || []}
+                    onOpenWorld={handleOpenWorldFromKernel}
+                    onSeedWorld={handleSeedWorld}
                     onSaveKernel={async payload => {
                       if (demo) return notify("演示模式下为只读", "err");
                       try {

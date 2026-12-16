@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { motion } from "motion/react";
-import { BookHeart, Plus, Trash2 } from "lucide-react";
+import { BookHeart, Plus, Sparkles, Trash2 } from "lucide-react";
 import type { WorldEntry } from "@/lib/api";
 import { LIMITS } from "@/lib/labels";
 
@@ -8,14 +8,21 @@ interface WorldNotebookSectionProps {
   entries: WorldEntry[];
   onAdd: (payload: { subject: string; aliases: string[]; content: string }) => Promise<void>;
   onDelete: (id: number) => Promise<void>;
+  onSeedDefaults?: () => Promise<void>;
 }
 
-export function WorldNotebookSection({ entries, onAdd, onDelete }: WorldNotebookSectionProps) {
+export function WorldNotebookSection({
+  entries,
+  onAdd,
+  onDelete,
+  onSeedDefaults,
+}: WorldNotebookSectionProps) {
   const [subject, setSubject] = useState("");
   const [aliases, setAliases] = useState("");
   const [content, setContent] = useState("");
   const [adding, setAdding] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [seeding, setSeeding] = useState(false);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -48,7 +55,7 @@ export function WorldNotebookSection({ entries, onAdd, onDelete }: WorldNotebook
               disabled={adding}
               onChange={e => setSubject(e.target.value)}
               maxLength={LIMITS.worldSubject}
-              placeholder="比如：年糕、梧桐小馆、老家（留空自动识别）"
+              placeholder="比如：北向画室、编辑老陈、芝麻（留空自动识别）"
               className="mt-1.5 w-full rounded-xl border border-line bg-white/80 px-3.5 py-2.5 text-xs text-ink focus:border-wisteria/60 disabled:opacity-60"
             />
           </label>
@@ -59,7 +66,7 @@ export function WorldNotebookSection({ entries, onAdd, onDelete }: WorldNotebook
               disabled={adding}
               onChange={e => setAliases(e.target.value)}
               maxLength={LIMITS.worldAliases}
-              placeholder="逗号隔开，比如：橘猫,小胖"
+              placeholder="逗号隔开，比如：老陈,责编"
               className="mt-1.5 w-full rounded-xl border border-line bg-white/80 px-3.5 py-2.5 text-xs text-ink focus:border-wisteria/60 disabled:opacity-60"
             />
           </label>
@@ -87,9 +94,30 @@ export function WorldNotebookSection({ entries, onAdd, onDelete }: WorldNotebook
 
       <div className="grid gap-3.5 sm:grid-cols-2">
         {entries.length === 0 ? (
-          <div className="glass-pill col-span-full flex flex-col items-center justify-center rounded-3xl py-16 text-center">
+          <div className="glass-pill col-span-full flex flex-col items-center justify-center rounded-3xl px-6 py-16 text-center">
             <BookHeart className="size-6 text-wisteria-deep/70" />
-            <p className="mt-3 text-xs text-muted">共同小本本还空着，想让她记住的人、小猫或常去的小店都可以记在这里。</p>
+            <p className="mt-3 text-xs text-muted">
+              共同小本本还空着，想让她记住的人、小猫或常去的小店都可以记在这里。
+            </p>
+            {onSeedDefaults && (
+              <button
+                type="button"
+                disabled={seeding}
+                onClick={async () => {
+                  if (seeding) return;
+                  setSeeding(true);
+                  try {
+                    await onSeedDefaults();
+                  } finally {
+                    setSeeding(false);
+                  }
+                }}
+                className="pressable mt-5 inline-flex items-center gap-1.5 rounded-full border border-celadon/35 bg-celadon-soft/85 px-4.5 py-2 text-xs font-medium text-celadon-deep transition-colors hover:bg-celadon-soft disabled:opacity-50"
+              >
+                <Sparkles className="size-3.5" />
+                <span>{seeding ? "正在载入…" : "载入沈知微的 12 条生活世界"}</span>
+              </button>
+            )}
           </div>
         ) : (
           entries.map(item => (
